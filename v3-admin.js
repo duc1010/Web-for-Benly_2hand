@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 let auth='',page='home',offset=0,orderOffset=0,customerOffset=0,rows=[],current=null,previewFolder='',aiEnabled=false,loadId=0;
 const limit=25,selected=new Set(),money=n=>n==null?'—':Number(n).toLocaleString('vi-VN')+' đ';
-const states={all:'Tất cả',review:'Chờ duyệt',available:'Còn hàng',sold:'SOLD',reserved:'Đang giữ',hidden:'Đã ẩn',pending:'Chờ xác nhận',confirmed:'Đã xác nhận',cancelled:'Đã hủy',success:'Thành công',failed:'Lỗi',running:'Đang chạy'};
+const states={all:'Tất cả',review:'Chờ duyệt',available:'Còn hàng',sold:'SOLD',reserved:'Đang giữ',hidden:'Đã ẩn',pending:'Chờ xác nhận',confirmed:'Đã xác nhận',cancelled:'Đã hủy',success:'Thành công',partial:'Một phần',failed:'Lỗi',running:'Đang chạy'};
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
 const pill=s=>el('span',states[s]||s,'pill '+s);
 const say=(s,error=false)=>{$('message').textContent=s;$('message').classList.toggle('error',error)};

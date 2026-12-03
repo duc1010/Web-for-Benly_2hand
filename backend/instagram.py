@@ -97,7 +97,8 @@ def download(url,kind):
 def media_items(post):
     children=post.get("children") or {}
     nodes=children.get("data",[]) if post.get("media_type")=="CAROUSEL_ALBUM" else [post]
-    out=[];missing=0
+    out=[];missing=0 if nodes else 1
+    if children.get("paging",{}).get("next"):missing+=1
     for node in nodes:
         kind="video" if node.get("media_type")=="VIDEO" else "image"
         m=download(node.get("media_url"),kind)
@@ -201,7 +202,7 @@ def sync(mode):
                     old=c.execute("SELECT p.media,p.caption FROM products p JOIN ig_links l ON l.product_id=p.id WHERE l.graph_id=%s",(str(p["id"]),)).fetchone()
                 # Re-fetch if caption changed or no image; preserve local bytes for known complete posts.
                 # Also re-fetch albums to recover partial downloads (content hashes deduplicate).
-                if old and old["caption"]==str(p.get("caption") or "") and old["media"] and p.get("media_type")!="CAROUSEL_ALBUM":
+                if old and old["caption"]==str(p.get("caption") or "") and any(m.get("type")=="image" for m in old["media"]) and p.get("media_type")=="IMAGE":
                     media,missing=old["media"],0
                 else:media,missing=media_items(p)
                 with connect() as c:
@@ -216,7 +217,7 @@ def sync(mode):
         return {"status":state,"report":report}
 
 def scheduler(stop):
-    last=0
+    last=float("-inf")
     while not stop.wait(30):
         try:
             if os.getenv("IG_ACCESS_TOKEN","").strip() and enabled() and time.monotonic()-last>=interval()*60:

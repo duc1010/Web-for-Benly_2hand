@@ -96,6 +96,9 @@ def main():
             pid,key,caption,posted,media,parsed,absent=r
             # Reconcile exact, unique timestamp+caption matches from the official API.
             # Do not overwrite live captions or stock from an older archive.
+            if conn.execute("SELECT 1 FROM ig_links WHERE product_id=%s",(pid,)).fetchone():
+                count+=1
+                continue
             if caption.strip() and posted:
                 live=conn.execute("""SELECT p.id FROM products p JOIN ig_links l ON l.product_id=p.id
                     WHERE p.posted_at=%s AND p.caption=%s LIMIT 2""",(posted,caption)).fetchall()
