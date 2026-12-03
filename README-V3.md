@@ -1,0 +1,40 @@
+# BENLY V3 — local development
+
+Only source account: @benly_2hand. The main branch remains V2.1. This branch is a development MVP, not safe for internet exposure.
+
+## Windows (no host Python required)
+Install and start Docker Desktop. From the project root:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup-v3.ps1
+docker compose ps
+docker compose logs web --tail 40
+```
+Open http://localhost:8000 and http://localhost:8000/admin. Admin password is in local .env, username is admin (the page supplies it). Never share .env. DB and Ollama are not exposed publicly. Do not publish the local service: no HTTPS, rate limiting, full media authorization, or production order hardening yet.
+
+## Import old Instagram posts
+Download JSON export for benly_2hand only. Extract ZIP(s) into imports/benly/ so media paths are relative to that directory. Do not commit export data. The importer expects posts.json or posts_1.json etc; actual Meta layouts can differ. Inspect before import:
+```powershell
+docker compose exec web python -m backend.import_ig /imports/benly --account benly_2hand --dry-run
+docker compose exec web python -m backend.import_ig /imports/benly --account benly_2hand
+```
+All new posts are REVIEW (even explicit SOLD). Images and videos are copied into a Docker media volume; caption and measurements are kept. Reimport updates caption/media/inferred status but preserves reviewed values and stock. Dedup uses export ID or timestamp + media paths; different export layouts and future Graph API IDs need reconciliation. Multi-product posts need manual splitting in a later version. No real Instagram data or API token was available when writing this MVP.
+
+## Optional Open Source AI
+```powershell
+docker compose --profile ai up -d ollama
+docker compose exec ollama ollama pull qwen3:4b
+```
+Use Gợi ý AI local on an admin product. Regex is automatic, AI is advisory and does not overwrite verified values. Model downloads separately, CPU by default. No commercial AI API key.
+
+## Tests
+```powershell
+docker compose exec web python -m compileall -q backend
+docker compose exec web python -m unittest discover -s tests
+```
+The Docker image includes tests. Synthetic parser fixtures only; actual export and runtime integration require testing. Do not run docker compose down -v unless intentionally erasing persistent data.
+
+## Orders
+Public catalog lists reviewed available and sold products only. A local COD request reserves stock transactionally. Admin confirms SOLD or cancels to release. No payment, shipping integration, customer account, order expiry, production anti-abuse or Instagram writeback. Availability must be confirmed by shop; older posts are not automatically considered stock.
+
+## Next
+Verify actual JSON paths and caption examples; build official Instagram API incremental sync after access is granted; reconcile media IDs and caption edits; production auth, media authorization, order expiry, backups, hosting and HTTPS.

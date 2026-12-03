@@ -1,0 +1,162 @@
+import os
+import secrets
+from pathlib import Path
+from contextlib import asynccontextmanager
+from typing import Literal
+from uuid import uuid4,UUID
+from fastapi import FastAPI,Depends,HTTPException,Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.security import HTTPBasic,HTTPBasicCredentials
+from pydantic import BaseModel,Field
+from psycopg.types.json import Jsonb
+from backend.db import connect,init_db
+from backend.ai import suggest
+from backend.parser import extract
+
+ROOT=Path(__file__).resolve().parent.parent
+MEDIA=Path(os.getenv("MEDIA_ROOT","/data/media"))
+MEDIA.mkdir(parents=True,exist_ok=True)
+security=HTTPBasic()
+
+@asynccontextmanager
+async def lifespan(app):
+    password=os.environ.get("ADMIN_PASSWORD","")
+    if len(password)<12 or password.startswith("CHANGE_ME"):
+        raise RuntimeError("Set a strong ADMIN_PASSWORD in .env (at least 12 characters)")
+    init_db()
+    yield
+
+app=FastAPI(title="BENLY V3 local development",lifespan=lifespan)
+
+def admin(credentials:HTTPBasicCredentials=Depends(security)):
+    expected=os.environ["ADMIN_PASSWORD"]
+    good_user=secrets.compare_digest(credentials.username.encode(),b"admin")
+    good_password=secrets.compare_digest(credentials.password.encode(),expected.encode())
+    if not (good_user and good_password):
+        raise HTTPException(401,"Invalid admin credentials",headers={"WWW-Authenticate":"Basic"})
+
+class ProductUpdate(BaseModel):
+    name:str=Field(min_length=1,max_length=200)
+    category:str=Field(max_length=50)
+    price:int|None=Field(default=None,gt=0,le=100000000)
+    size:str=Field(default="",max_length=80)
+    measurements:dict=Field(default_factory=dict)
+    condition:str=Field(default="",max_length=100)
+    status:Literal["review","available","sold","hidden"]
+
+class OrderIn(BaseModel):
+    product_ids:list[str]=Field(min_length=1,max_length=30)
+    customer:str=Field(min_length=1,max_length=120)
+    contact:str=Field(min_length=1,max_length=100)
+    address:str=Field(default="",max_length=500)
+
+class OrderState(BaseModel):
+    status:Literal["confirmed","cancelled"]
+
+class CaptionIn(BaseModel):
+    caption:str=Field(max_length=12000)
+
+@app.get("/api/health")
+def health():
+    with connect() as c:c.execute("SELECT 1").fetchone()
+    return {"status":"ok","database":"connected","source":"benly_2hand"}
+
+def public_product(p):
+    images=[m["url"] for m in p["media"] if m.get("type")=="image"]
+    return {"id":p["id"],"name":p["name"],"category":p["category"],"price":p["price"],
+            "size":p["size"],"sold":p["status"]=="sold","status":p["status"],
+            "image":images[0] if images else "", "images":images,"media":p["media"],
+            "measurements":p["measurements"],"condition":p["condition"],
+            "caption":p["caption"],"note":"Số đo được giữ theo cách ghi của shop."}
+
+@app.get("/api/products")
+def products():
+    with connect() as c:
+        rows=c.execute("SELECT * FROM products WHERE status IN ('available','sold') ORDER BY posted_at DESC NULLS LAST,id").fetchall()
+    return [public_product(p) for p in rows]
+
+@app.get("/api/admin/products",dependencies=[Depends(admin)])
+def review(status:Literal["all","review","available","sold","reserved","hidden"]="review",limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
+    where="" if status=="all" else " WHERE status=%s"
+    args=() if status=="all" else (status,)
+    with connect() as c:
+        total=c.execute("SELECT count(*) AS n FROM products"+where,args).fetchone()["n"]
+        rows=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id LIMIT %s OFFSET %s",args+(limit,offset)).fetchall()
+    return {"total":total,"items":rows}
+
+@app.patch("/api/admin/products/{pid}",dependencies=[Depends(admin)])
+def update_product(pid:str,p:ProductUpdate):
+    with connect() as c:
+        old=c.execute("SELECT * FROM products WHERE id=%s FOR UPDATE",(pid,)).fetchone()
+        if not old:raise HTTPException(404,"Product not found")
+        if old["status"]=="reserved":raise HTTPException(409,"Resolve pending order first")
+        if p.status=="available" and (not p.price or not p.name.strip() or not any(m.get("type")=="image" for m in old["media"])):
+            raise HTTPException(422,"Available products need confirmed price, name and an image")
+        if p.status=="sold" and (not p.price or not p.name.strip()):raise HTTPException(422,"Sold archive requires a name and price; use hidden if unknown")
+        c.execute("""UPDATE products SET name=%s,category=%s,price=%s,size=%s,measurements=%s,condition=%s,status=%s,updated_at=now() WHERE id=%s""",
+            (p.name.strip(),p.category,p.price,p.size,Jsonb(p.measurements),p.condition,p.status,pid))
+    return {"ok":True}
+
+@app.post("/api/admin/parse",dependencies=[Depends(admin)])
+def parse_caption(p:CaptionIn):
+    return extract(p.caption)
+
+@app.post("/api/admin/products/{pid}/ai",dependencies=[Depends(admin)])
+def ai_product(pid:str):
+    with connect() as c:
+        row=c.execute("SELECT caption FROM products WHERE id=%s",(pid,)).fetchone()
+    if not row:raise HTTPException(404,"Product not found")
+    try:result=suggest(row["caption"])
+    except Exception:raise HTTPException(503,"Ollama unavailable or invalid response. Start AI profile and download model.")
+    with connect() as c:
+        c.execute("UPDATE products SET ai_suggestion=%s WHERE id=%s",(Jsonb(result),pid))
+    return {"suggestion":result,"review_required":True}
+
+@app.post("/api/orders",status_code=201)
+def order(p:OrderIn):
+    ids=sorted(set(p.product_ids))
+    if len(ids)!=len(p.product_ids):raise HTTPException(422,"Duplicate products")
+    if not p.customer.strip() or not p.contact.strip():raise HTTPException(422,"Customer and contact required")
+    oid=uuid4()
+    with connect() as c:
+        rows=c.execute("SELECT id,price,status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
+        if len(rows)!=len(ids) or any(r["status"]!="available" or not r["price"] for r in rows):
+            raise HTTPException(409,"At least one item is no longer available")
+        c.execute("INSERT INTO orders(id,customer,contact,address) VALUES (%s,%s,%s,%s)",(oid,p.customer.strip(),p.contact.strip(),p.address.strip()))
+        for r in rows:c.execute("INSERT INTO order_items(order_id,product_id,price) VALUES (%s,%s,%s)",(oid,r["id"],r["price"]))
+        c.execute("UPDATE products SET status='reserved',updated_at=now() WHERE id=ANY(%s)",(ids,))
+    return {"id":str(oid),"status":"pending","total":sum(r["price"] for r in rows)}
+
+@app.get("/api/admin/orders",dependencies=[Depends(admin)])
+def orders(limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
+    with connect() as c:
+        return c.execute("""SELECT o.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('product_id',i.product_id,'price',i.price)) FROM order_items i WHERE i.order_id=o.id),'[]'::jsonb) AS items FROM orders o ORDER BY created_at DESC LIMIT %s OFFSET %s""",(limit,offset)).fetchall()
+
+@app.patch("/api/admin/orders/{oid}",dependencies=[Depends(admin)])
+def change_order(oid:UUID,p:OrderState):
+    with connect() as c:
+        row=c.execute("SELECT status FROM orders WHERE id=%s FOR UPDATE",(oid,)).fetchone()
+        if not row:raise HTTPException(404,"Order not found")
+        if row["status"]!="pending":raise HTTPException(409,"Order already resolved")
+        ids=[x["product_id"] for x in c.execute("SELECT product_id FROM order_items WHERE order_id=%s ORDER BY product_id",(oid,)).fetchall()]
+        rows=c.execute("SELECT id,status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
+        if any(x["status"]!="reserved" for x in rows):raise HTTPException(409,"Reservation conflict")
+        c.execute("UPDATE orders SET status=%s WHERE id=%s",(p.status,oid))
+        c.execute("UPDATE products SET status=%s,updated_at=now() WHERE id=ANY(%s)",("sold" if p.status=="confirmed" else "available",ids))
+    return {"ok":True}
+
+@app.get("/")
+@app.get("/index.html")
+def storefront():return FileResponse(ROOT/"index.html")
+@app.get("/admin")
+@app.get("/admin.html")
+@app.get("/v3-admin.html")
+def dashboard():return FileResponse(ROOT/"v3-admin.html")
+@app.get("/{filename}")
+def static_file(filename:str):
+    if filename not in {"app.js","products.js","style.css","v3-store.js","v3-admin.js"}:raise HTTPException(404)
+    return FileResponse(ROOT/filename)
+app.mount("/assets",StaticFiles(directory=ROOT/"assets"),name="assets")
+# Local-only development: review media is accessible on localhost; before public deployment add media authorization.
+app.mount("/media",StaticFiles(directory=MEDIA),name="media")
