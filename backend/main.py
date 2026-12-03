@@ -68,7 +68,7 @@ def health():
 def public_product(p):
     images=[m["url"] for m in p["media"] if m.get("type")=="image"]
     return {"id":p["id"],"name":p["name"],"category":p["category"],"price":p["price"],
-            "size":p["size"],"sold":p["status"]=="sold","status":p["status"],
+            "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],
             "image":images[0] if images else "", "images":images,"media":p["media"],
             "measurements":p["measurements"],"condition":p["condition"],
             "caption":p["caption"],"note":"Số đo được giữ theo cách ghi của shop."}

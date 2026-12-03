@@ -8,3 +8,6 @@ imports
 **/__pycache__
 **/.venv
 benly-v2-assets
+
+*.dump
+benly-snapshot*.json
