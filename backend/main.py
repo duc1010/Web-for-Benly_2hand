@@ -35,7 +35,7 @@ async def lifespan(app):
     try:yield
     finally:stop.set()
 
-app=FastAPI(title="BENLY V3.4 local development",lifespan=lifespan)
+app=FastAPI(title="BENLY V3.5 caption audit",lifespan=lifespan)
 
 def admin(credentials:HTTPBasicCredentials=Depends(security)):
     expected=os.environ["ADMIN_PASSWORD"]
@@ -131,7 +131,7 @@ def ai_product(pid:str):
     try:result=suggest(row["caption"])
     except Exception:raise HTTPException(503,"Ollama unavailable or invalid response. Start AI profile and download model.")
     with connect() as c:
-        c.execute("UPDATE products SET ai_suggestion=%s WHERE id=%s",(Jsonb(result),pid))
+        c.execute("UPDATE products SET ai_suggestion=%s WHERE id=%s AND caption=%s",(Jsonb(result),pid,row["caption"]))
     return {"suggestion":result,"review_required":True}
 
 @app.post("/api/orders",status_code=201)
