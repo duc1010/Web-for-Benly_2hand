@@ -1,13 +1,14 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const INVENTORY_KEY='benly-inventory-v2', CART_KEY='benly-cart-v2', WISH_KEY='benly-wish-v2';
+const INVENTORY_KEY='benly-inventory-v2', CART_KEY=location.protocol==='file:'?'benly-cart-v2':'benly-cart-v3', WISH_KEY=location.protocol==='file:'?'benly-wish-v2':'benly-wish-v3';
 const load=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}};
 const store=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true}catch{return false}};
 let inventory=location.protocol==='file:'?load(INVENTORY_KEY,INITIAL_PRODUCTS):[],cart=load(CART_KEY,[]),wishlist=load(WISH_KEY,[]),filter='all',category='';
 if(!Array.isArray(inventory))inventory=INITIAL_PRODUCTS;if(!Array.isArray(cart))cart=[];if(!Array.isArray(wishlist))wishlist=[];
 const money=n=>new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND'}).format(n);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const clean=()=>{cart=cart.filter((id,i)=>cart.indexOf(id)===i&&inventory.some(p=>p.id===id&&!p.sold));wishlist=wishlist.filter((id,i)=>wishlist.indexOf(id)===i&&inventory.some(p=>p.id===id))};
+let catalogReady=location.protocol==='file:';
+const clean=()=>{if(!catalogReady)return;cart=cart.filter((id,i)=>cart.indexOf(id)===i&&inventory.some(p=>p.id===id&&!p.sold));wishlist=wishlist.filter((id,i)=>wishlist.indexOf(id)===i&&inventory.some(p=>p.id===id))};
 function save(){clean();store(CART_KEY,cart);store(WISH_KEY,wishlist)}
 function photo(p,showWish=true){const preview=/^B00[1-7]$/.test(p.preview||'')?p.preview:'';return '<div class="photo '+(p.sold?'sold-photo ':'')+(!preview&&!p.image?'missing':'')+'">'+(preview?'<div class="photo-art" data-asset="'+preview+'" data-image="'+esc(p.image)+'" role="img" aria-label="'+esc(p.name)+'" style="position:absolute;inset:0"></div>':p.image?'<img data-img-src="'+esc(p.image)+'" alt="'+esc(p.name)+'">':'<span class="placeholder">BENLY / CHƯA CÓ ẢNH<br>Hỏi shop để xem ảnh thật</span>')+'<span class="tag '+(p.sold?'sold':'')+'">'+(p.sold?'SOLD':'CÒN HÀNG')+'</span>'+(showWish?'<button class="wish-toggle '+(wishlist.includes(p.id)?'saved':'')+'" data-wish="'+esc(p.id)+'" aria-label="Yêu thích '+esc(p.name)+'" aria-pressed="'+wishlist.includes(p.id)+'">'+(wishlist.includes(p.id)?'♥':'♡')+'</button>':'')+'</div>'}
 function hydrate(root=document){root.querySelectorAll('.photo-art[data-asset]:not([data-loaded])').forEach(el=>{el.dataset.loaded='1';const src=el.dataset.image||'assets/products/'+el.dataset.asset+'.webp';if(!src)return;const im=new Image();im.alt='';im.onload=()=>el.append(im);im.src=src});root.querySelectorAll('img[data-img-src]').forEach(im=>{const src=im.dataset.imgSrc;delete im.dataset.imgSrc;im.onerror=()=>{const span=document.createElement('span');span.className='placeholder';span.textContent='CHƯA CÓ ẢNH';im.replaceWith(span)};im.src=src})}

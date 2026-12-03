@@ -98,7 +98,14 @@ def main():
             conn.execute("""INSERT INTO products(id,source_account,source_type,source_key,caption,posted_at,name,category,price,size,measurements,condition,media,inferred_status)
             VALUES (%s,%s,'export',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT(source_account,source_type,source_key) DO UPDATE SET
-            caption=EXCLUDED.caption,media=CASE WHEN jsonb_array_length(EXCLUDED.media)>0 THEN EXCLUDED.media ELSE products.media END,
+            caption=EXCLUDED.caption,
+            name=CASE WHEN products.status='review' THEN EXCLUDED.name ELSE products.name END,
+            category=CASE WHEN products.status='review' THEN EXCLUDED.category ELSE products.category END,
+            price=CASE WHEN products.status='review' THEN EXCLUDED.price ELSE products.price END,
+            size=CASE WHEN products.status='review' THEN EXCLUDED.size ELSE products.size END,
+            measurements=CASE WHEN products.status='review' THEN EXCLUDED.measurements ELSE products.measurements END,
+            condition=CASE WHEN products.status='review' THEN EXCLUDED.condition ELSE products.condition END,
+            media=CASE WHEN jsonb_array_length(EXCLUDED.media)>0 THEN EXCLUDED.media ELSE products.media END,
             inferred_status=EXCLUDED.inferred_status,updated_at=now()""",
             (pid,ACCOUNT,key,caption,posted,parsed["name"],parsed["category"],parsed["price"],parsed["size"],Jsonb(parsed["measurements"]),parsed["condition"],Jsonb(media),parsed["inferred_status"]))
             count+=1;missing+=absent
