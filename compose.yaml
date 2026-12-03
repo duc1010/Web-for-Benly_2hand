@@ -23,7 +23,9 @@ services:
       MEDIA_ROOT: /data/media
       IMPORT_ROOT: /imports
       IG_ACCESS_TOKEN: ${IG_ACCESS_TOKEN:-}
-      IG_API_VERSION: ${IG_API_VERSION:-v25.0}
+      IG_API_VERSION: ${IG_API_VERSION:-v27.0}
+      IG_LOGIN_MODE: ${IG_LOGIN_MODE:-unified}
+      IG_ACCOUNT_ID: ${IG_ACCOUNT_ID:-}
       IG_SYNC_MINUTES: ${IG_SYNC_MINUTES:-30}
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}

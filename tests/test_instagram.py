@@ -5,10 +5,17 @@ from backend.parser import extract
 
 class InstagramTests(unittest.TestCase):
     def test_right_account(self):
-        with patch("backend.instagram.graph",return_value={"username":"benly_2hand","user_id":"123"}):
+        with patch.dict("os.environ",{"IG_LOGIN_MODE":"instagram"}),patch("backend.instagram.graph",return_value={"username":"benly_2hand","user_id":"123"}):
             self.assertEqual(identity()["id"],"123")
     def test_wrong_account(self):
         with patch("backend.instagram.graph",return_value={"username":"other","user_id":"123"}):
+            with self.assertRaises(SyncError):identity()
+    def test_unified_account(self):
+        with patch.dict("os.environ",{"IG_LOGIN_MODE":"unified","IG_ACCOUNT_ID":""}),patch("backend.instagram.graph",side_effect=[{"data":[{"id":"123","username":"benly_2hand"}]},{"id":"123","username":"benly_2hand"}]) as graph:
+            self.assertEqual(identity()["id"],"123")
+            self.assertEqual(graph.call_args_list[0].args[0],"me/assigned_instagram_accounts")
+    def test_unified_wrong_explicit_account(self):
+        with patch.dict("os.environ",{"IG_LOGIN_MODE":"unified","IG_ACCOUNT_ID":"456"}),patch("backend.instagram.graph",return_value={"id":"456","username":"other"}):
             with self.assertRaises(SyncError):identity()
     def test_cdn(self):
         self.assertTrue(allowed_cdn("https://scontent.cdninstagram.com/a.jpg"))

@@ -1,4 +1,4 @@
-"""Read-only Instagram Login integration. No token is returned to the browser."""
+"""Read-only Meta Instagram integration. No token is returned to the browser."""
 import os
 import re
 import hashlib
@@ -25,15 +25,21 @@ class SyncError(Exception):pass
 
 def config():
     token=os.getenv("IG_ACCESS_TOKEN","").strip()
-    version=os.getenv("IG_API_VERSION","v25.0")
+    version=os.getenv("IG_API_VERSION","v27.0")
     if not token:raise SyncError("Chưa cấu hình IG_ACCESS_TOKEN trong .env.")
     if not re.fullmatch(r"v\d{2}\.\d",version):raise SyncError("IG_API_VERSION không hợp lệ.")
     return token,version
 
+def login_mode():
+    mode=os.getenv("IG_LOGIN_MODE","unified").strip().lower()
+    if mode not in {"unified","instagram"}:raise SyncError("IG_LOGIN_MODE không hợp lệ.")
+    return mode
+
 def graph(path,params=None):
     token,version=config()
     try:
-        r=httpx.get("https://graph.instagram.com/"+version+"/"+path,params=params,
+        host="graph.facebook.com" if login_mode()=="unified" else "graph.instagram.com"
+        r=httpx.get("https://"+host+"/"+version+"/"+path,params=params,
             headers={"Authorization":"Bearer "+token},timeout=25,follow_redirects=False)
         d=r.json()
     except (httpx.HTTPError,ValueError):
@@ -45,11 +51,35 @@ def graph(path,params=None):
     return d
 
 def identity():
-    d=graph("me",{"fields":"user_id,username"})
-    uid=str(d.get("user_id") or d.get("id") or "")
-    if str(d.get("username","")).lower()!=ACCOUNT or not uid.isdigit():
-        raise SyncError("Token không thuộc @benly_2hand hoặc không đọc được ID.")
-    return {"username":ACCOUNT,"id":uid}
+    if login_mode()=="instagram":
+        d=graph("me",{"fields":"user_id,username"})
+        uid=str(d.get("user_id") or d.get("id") or "")
+        if str(d.get("username","")).lower()!=ACCOUNT or not uid.isdigit():
+            raise SyncError("Token không thuộc @benly_2hand hoặc không đọc được ID.")
+        return {"username":ACCOUNT,"id":uid}
+    # Unified Login / SUAT: /me identifies the system user, not Instagram.
+    configured=os.getenv("IG_ACCOUNT_ID","").strip()
+    if configured and not configured.isdigit():raise SyncError("IG_ACCOUNT_ID phải là ID số của Instagram.")
+    if configured:
+        ids=[configured]
+    else:
+        ids=[];after=None
+        for _ in range(10):
+            params={"fields":"id,username","limit":50}
+            if after:params["after"]=after
+            d=graph("me/assigned_instagram_accounts",params)
+            for item in d.get("data",[]):
+                if not isinstance(item,dict):continue
+                uid=str(item.get("id") or "")
+                if uid.isdigit() and str(item.get("username","")).lower() in {"",ACCOUNT}:ids.append(uid)
+            paging=d.get("paging") or {}
+            after=(paging.get("cursors") or {}).get("after")
+            if not paging.get("next") or not after:break
+    for uid in dict.fromkeys(ids):
+        d=graph(uid,{"fields":"id,username"})
+        if str(d.get("username","")).lower()==ACCOUNT and str(d.get("id",""))==uid:
+            return {"username":ACCOUNT,"id":uid}
+    raise SyncError("Không tìm thấy @benly_2hand trong tài sản được cấp. Kiểm tra instagram_basic và tài khoản Instagram đã gán.")
 
 def timestamp(v):
     try:
