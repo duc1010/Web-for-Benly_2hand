@@ -48,3 +48,16 @@ CREATE TABLE IF NOT EXISTS import_runs (
     started_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz
 );
+
+CREATE TABLE IF NOT EXISTS ig_links (
+    graph_id text PRIMARY KEY,
+    product_id text NOT NULL UNIQUE REFERENCES products(id)
+);
+CREATE TABLE IF NOT EXISTS ig_sync_runs (
+    id uuid PRIMARY KEY,
+    mode text NOT NULL,
+    status text NOT NULL,
+    report jsonb NOT NULL DEFAULT '{}'::jsonb,
+    started_at timestamptz NOT NULL DEFAULT now(),
+    finished_at timestamptz
+);

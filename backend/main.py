@@ -1,5 +1,6 @@
 import os
 import secrets
+import threading
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -13,6 +14,7 @@ from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
 from backend.ai import suggest
 from backend.parser import extract
+from backend.instagram import router as instagram_router, scheduler
 from backend.admin_v31 import router as admin_v31, ai_enabled as admin_v31_ai_enabled
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -26,9 +28,13 @@ async def lifespan(app):
     if len(password)<12 or password.startswith("CHANGE_ME"):
         raise RuntimeError("Set a strong ADMIN_PASSWORD in .env (at least 12 characters)")
     init_db()
-    yield
+    stop=threading.Event()
+    worker=threading.Thread(target=scheduler,args=(stop,),daemon=True)
+    worker.start()
+    try:yield
+    finally:stop.set()
 
-app=FastAPI(title="BENLY V3.1 local development",lifespan=lifespan)
+app=FastAPI(title="BENLY V3.2 local development",lifespan=lifespan)
 
 def admin(credentials:HTTPBasicCredentials=Depends(security)):
     expected=os.environ["ADMIN_PASSWORD"]
@@ -38,6 +44,7 @@ def admin(credentials:HTTPBasicCredentials=Depends(security)):
         raise HTTPException(401,"Invalid admin credentials",headers={"WWW-Authenticate":"Basic"})
 
 app.include_router(admin_v31,dependencies=[Depends(admin)])
+app.include_router(instagram_router,dependencies=[Depends(admin)])
 
 class ProductUpdate(BaseModel):
     name:str=Field(min_length=1,max_length=200)

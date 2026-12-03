@@ -94,6 +94,14 @@ def main():
             r=normalize(post,root,media_root)
             if not r:continue
             pid,key,caption,posted,media,parsed,absent=r
+            # Reconcile exact, unique timestamp+caption matches from the official API.
+            # Do not overwrite live captions or stock from an older archive.
+            if caption.strip() and posted:
+                live=conn.execute("""SELECT p.id FROM products p JOIN ig_links l ON l.product_id=p.id
+                    WHERE p.posted_at=%s AND p.caption=%s LIMIT 2""",(posted,caption)).fetchall()
+                if len(live)==1:
+                    count+=1
+                    continue
             # Preserve reviewed values, reservations and stock when an export is imported again.
             conn.execute("""INSERT INTO products(id,source_account,source_type,source_key,caption,posted_at,name,category,price,size,measurements,condition,media,inferred_status)
             VALUES (%s,%s,'export',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)

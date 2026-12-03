@@ -15,6 +15,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 from backend.db import connect
+from backend.instagram import enabled as sync_enabled
 
 router=APIRouter(prefix="/api/admin")
 IMPORT=Path(os.getenv("IMPORT_ROOT","/imports")).resolve()
@@ -33,14 +34,14 @@ def summary():
         orders={r["status"]:r["n"] for r in c.execute("SELECT status,count(*) AS n FROM orders GROUP BY status").fetchall()}
         value=c.execute("SELECT COALESCE(sum(i.price),0) AS n FROM order_items i JOIN orders o ON o.id=i.order_id WHERE o.status='confirmed'").fetchone()["n"]
         customers=c.execute("SELECT count(DISTINCT lower(trim(contact))) AS n FROM orders").fetchone()["n"]
-    return {"products":counts,"orders":orders,"confirmed_order_value":value,"customers":customers,"source":"benly_2hand","auto_sync":False}
+    return {"products":counts,"orders":orders,"confirmed_order_value":value,"customers":customers,"source":"benly_2hand","auto_sync":sync_enabled()}
 
 class Settings(BaseModel):
     ai_enabled:bool
 
 @router.get("/settings")
 def settings():
-    return {"ai_enabled":ai_enabled(),"model":os.getenv("OLLAMA_MODEL","qwen3:4b"),"auto_sync":False}
+    return {"ai_enabled":ai_enabled(),"model":os.getenv("OLLAMA_MODEL","qwen3:4b"),"auto_sync":sync_enabled()}
 
 @router.put("/settings")
 def set_settings(p:Settings):
@@ -163,5 +164,5 @@ def snapshot():
     # Logical JSON export, not a complete database/media backup.
     with connect() as c:
         c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        tables={t:c.execute("SELECT * FROM "+t).fetchall() for t in ("products","orders","order_items","app_settings","import_runs")}
+        tables={t:c.execute("SELECT * FROM "+t).fetchall() for t in ("products","orders","order_items","app_settings","import_runs","ig_links","ig_sync_runs")}
     return JSONResponse(jsonable_encoder({"version":"3.1","created_at":datetime.now(timezone.utc),"tables":tables}),headers={"Content-Disposition":"attachment; filename=benly-snapshot.json","Cache-Control":"no-store"})
