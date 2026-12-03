@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
 from backend.ai import suggest
 from backend.parser import extract
+from backend.admin_v31 import router as admin_v31, ai_enabled as admin_v31_ai_enabled
 
 ROOT=Path(__file__).resolve().parent.parent
 MEDIA=Path(os.getenv("MEDIA_ROOT","/data/media"))
@@ -27,7 +28,7 @@ async def lifespan(app):
     init_db()
     yield
 
-app=FastAPI(title="BENLY V3 local development",lifespan=lifespan)
+app=FastAPI(title="BENLY V3.1 local development",lifespan=lifespan)
 
 def admin(credentials:HTTPBasicCredentials=Depends(security)):
     expected=os.environ["ADMIN_PASSWORD"]
@@ -35,6 +36,8 @@ def admin(credentials:HTTPBasicCredentials=Depends(security)):
     good_password=secrets.compare_digest(credentials.password.encode(),expected.encode())
     if not (good_user and good_password):
         raise HTTPException(401,"Invalid admin credentials",headers={"WWW-Authenticate":"Basic"})
+
+app.include_router(admin_v31,dependencies=[Depends(admin)])
 
 class ProductUpdate(BaseModel):
     name:str=Field(min_length=1,max_length=200)
@@ -77,9 +80,17 @@ def products():
     return [public_product(p) for p in rows]
 
 @app.get("/api/admin/products",dependencies=[Depends(admin)])
-def review(status:Literal["all","review","available","sold","reserved","hidden"]="review",limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
-    where="" if status=="all" else " WHERE status=%s"
-    args=() if status=="all" else (status,)
+def review(status:Literal["all","review","available","sold","reserved","hidden"]="review",limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),q:str=Query("",max_length=200),category:str=Query("",max_length=50),size:str=Query("",max_length=80),min_price:int|None=Query(None,ge=0),max_price:int|None=Query(None,ge=0)):
+    clauses=[];params=[]
+    if status!="all":clauses.append("status=%s");params.append(status)
+    if q:
+        clauses.append("(name ILIKE %s OR caption ILIKE %s OR id ILIKE %s)");params.extend(["%"+q+"%"]*3)
+    if category:clauses.append("category ILIKE %s");params.append(category)
+    if size:clauses.append("size ILIKE %s");params.append(size)
+    if min_price is not None:clauses.append("price >= %s");params.append(min_price)
+    if max_price is not None:clauses.append("price <= %s");params.append(max_price)
+    where=" WHERE "+" AND ".join(clauses) if clauses else ""
+    args=tuple(params)
     with connect() as c:
         total=c.execute("SELECT count(*) AS n FROM products"+where,args).fetchone()["n"]
         rows=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id LIMIT %s OFFSET %s",args+(limit,offset)).fetchall()
@@ -107,6 +118,7 @@ def ai_product(pid:str):
     with connect() as c:
         row=c.execute("SELECT caption FROM products WHERE id=%s",(pid,)).fetchone()
     if not row:raise HTTPException(404,"Product not found")
+    if not admin_v31_ai_enabled():raise HTTPException(409,"AI is disabled in Settings")
     try:result=suggest(row["caption"])
     except Exception:raise HTTPException(503,"Ollama unavailable or invalid response. Start AI profile and download model.")
     with connect() as c:
@@ -155,7 +167,7 @@ def storefront():return FileResponse(ROOT/"index.html")
 def dashboard():return FileResponse(ROOT/"v3-admin.html")
 @app.get("/{filename}")
 def static_file(filename:str):
-    if filename not in {"app.js","products.js","style.css","v3-store.js","v3-admin.js"}:raise HTTPException(404)
+    if filename not in {"app.js","products.js","style.css","v3-store.js","v3-admin.js","v31-admin.css"}:raise HTTPException(404)
     return FileResponse(ROOT/filename)
 app.mount("/assets",StaticFiles(directory=ROOT/"assets"),name="assets")
 # Local-only development: review media is accessible on localhost; before public deployment add media authorization.

@@ -13,6 +13,6 @@ if (-not (Test-Path .env)) {
 New-Item -ItemType Directory -Path imports -Force | Out-Null
 docker compose up -d --build
 if ($LASTEXITCODE -ne 0) { throw 'Docker Compose startup failed.' }
-Write-Host 'Website: http://localhost:8000'
-Write-Host 'Admin: http://localhost:8000/admin (password in .env)'
-Write-Host 'Health: http://localhost:8000/api/health'
+Write-Host 'Website: http://localhost:8001'
+Write-Host 'Admin: http://localhost:8001/admin (password in .env)'
+Write-Host 'Health: http://localhost:8001/api/health'

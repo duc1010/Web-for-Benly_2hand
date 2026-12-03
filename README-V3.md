@@ -9,7 +9,7 @@ powershell -ExecutionPolicy Bypass -File .\setup-v3.ps1
 docker compose ps
 docker compose logs web --tail 40
 ```
-Open http://localhost:8000 and http://localhost:8000/admin. Admin password is in local .env, username is admin (the page supplies it). Never share .env. DB and Ollama are not exposed publicly. Do not publish the local service: no HTTPS, rate limiting, full media authorization, or production order hardening yet.
+Open http://localhost:8001 and http://localhost:8001/admin. Admin password is in local .env, username is admin (the page supplies it). Never share .env. DB and Ollama are not exposed publicly. Do not publish the local service: no HTTPS, rate limiting, full media authorization, or production order hardening yet.
 
 ## Import old Instagram posts
 Download JSON export for benly_2hand only. Extract ZIP(s) into imports/benly/ so media paths are relative to that directory. Do not commit export data. The importer expects posts.json or posts_1.json etc; actual Meta layouts can differ. Inspect before import:
@@ -38,3 +38,13 @@ Public catalog lists reviewed available and sold products only. A local COD requ
 
 ## Next
 Verify actual JSON paths and caption examples; build official Instagram API incremental sync after access is granted; reconcile media IDs and caption edits; production auth, media authorization, order expiry, backups, hosting and HTTPS.
+
+## V3.1 admin
+Extract the Meta ZIP privately to imports/benly. In Admin > Nhập Instagram, choose the folder, confirm account and run preview, then import. This intentionally uses the local mounted folder rather than uploading a potentially huge ZIP through a browser. All imported products require review. Manual products support JPEG/PNG/WebP upload (10 MB each, resized WebP), bulk status changes skip reservations and invalid records. AI is disabled by default; enable only if Ollama is installed. Customer list is derived from local orders, and confirmed order value is not collected revenue. Auto sync is not yet connected.
+For full backup, run in PowerShell from project root:
+```powershell
+docker compose exec -T db pg_dump -U benly -d benly -Fc -f /tmp/benly.dump
+docker compose cp db:/tmp/benly.dump .\benly.dump
+docker compose exec -T db rm /tmp/benly.dump
+```
+Also back up media volume and private imports separately. Admin JSON snapshot excludes media bytes and is not a complete restore package. Keep snapshots private.

@@ -34,3 +34,17 @@ CREATE TABLE IF NOT EXISTS order_items (
     price integer NOT NULL CHECK (price > 0),
     PRIMARY KEY(order_id,product_id)
 );
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key text PRIMARY KEY,
+    value jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS import_runs (
+    id uuid PRIMARY KEY,
+    folder text NOT NULL,
+    mode text NOT NULL,
+    status text NOT NULL,
+    report text NOT NULL DEFAULT '',
+    started_at timestamptz NOT NULL DEFAULT now(),
+    finished_at timestamptz
+);

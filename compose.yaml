@@ -25,7 +25,7 @@ services:
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${BENLY_PORT:-8001}:8000"
     volumes:
       - ./imports:/imports:ro
       - media_data:/data/media
