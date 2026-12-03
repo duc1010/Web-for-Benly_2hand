@@ -1,0 +1,43 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: benly
+      POSTGRES_USER: benly
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U benly -d benly"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+  web:
+    build: .
+    environment:
+      DB_HOST: db
+      POSTGRES_DB: benly
+      POSTGRES_USER: benly
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      MEDIA_ROOT: /data/media
+      IMPORT_ROOT: /imports
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./imports:/imports:ro
+      - media_data:/data/media
+    depends_on:
+      db:
+        condition: service_healthy
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    volumes:
+      - ollama_data:/root/.ollama
+volumes:
+  db_data:
+  media_data:
+  ollama_data:

@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+data
+storage
+imports
+*.zip
+**/__pycache__
+**/.venv
+benly-v2-assets

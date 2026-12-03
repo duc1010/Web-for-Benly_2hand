@@ -1,0 +1,12 @@
+# Local secrets and private exports
+.env
+.env.*
+!.env.example
+__pycache__/
+.pytest_cache/
+.venv/
+data/
+storage/
+imports/
+*.zip
+*.log
