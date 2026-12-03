@@ -106,8 +106,8 @@ def main():
                     count+=1
                     continue
             # Preserve reviewed values, reservations and stock when an export is imported again.
-            conn.execute("""INSERT INTO products(id,source_account,source_type,source_key,caption,posted_at,name,category,price,size,measurements,condition,media,inferred_status)
-            VALUES (%s,%s,'export',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            conn.execute("""INSERT INTO products(id,source_account,source_type,source_key,caption,posted_at,name,category,price,size,measurements,condition,material,media,inferred_status)
+            VALUES (%s,%s,'export',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT(source_account,source_type,source_key) DO UPDATE SET
             caption=EXCLUDED.caption,
             name=CASE WHEN products.status='review' THEN EXCLUDED.name ELSE products.name END,
@@ -116,9 +116,10 @@ def main():
             size=CASE WHEN products.status='review' THEN EXCLUDED.size ELSE products.size END,
             measurements=CASE WHEN products.status='review' THEN EXCLUDED.measurements ELSE products.measurements END,
             condition=CASE WHEN products.status='review' THEN EXCLUDED.condition ELSE products.condition END,
+            material=CASE WHEN products.status='review' THEN EXCLUDED.material ELSE products.material END,
             media=CASE WHEN jsonb_array_length(EXCLUDED.media)>0 THEN EXCLUDED.media ELSE products.media END,
             inferred_status=EXCLUDED.inferred_status,updated_at=now()""",
-            (pid,ACCOUNT,key,caption,posted,parsed["name"],parsed["category"],parsed["price"],parsed["size"],Jsonb(parsed["measurements"]),parsed["condition"],Jsonb(media),parsed["inferred_status"]))
+            (pid,ACCOUNT,key,caption,posted,parsed["name"],parsed["category"],parsed["price"],parsed["size"],Jsonb(parsed["measurements"]),parsed["condition"],parsed["material"],Jsonb(media),parsed["inferred_status"]))
             count+=1;missing+=absent
     print(f"Imported/updated {count} candidates; {missing} missing/unsupported media entries. New candidates are REVIEW, not publicly listed.")
 if __name__=="__main__":main()

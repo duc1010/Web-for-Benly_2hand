@@ -79,6 +79,7 @@ class Manual(BaseModel):
     price:int|None=Field(default=None,gt=0,le=100000000)
     size:str=Field(default="",max_length=80)
     condition:str=Field(default="",max_length=100)
+    material:str=Field(default="",max_length=300)
     caption:str=Field(default="",max_length=12000)
     measurements:dict=Field(default_factory=dict)
     images:list[str]=Field(default_factory=list,max_length=15)
@@ -91,8 +92,8 @@ def manual(p:Manual):
             raise HTTPException(422,"Upload a valid image first")
     key=uuid4().hex;pid="manual_"+key
     with connect() as c:
-        c.execute("""INSERT INTO products(id,source_account,source_type,source_key,name,category,price,size,condition,caption,measurements,media)
-        VALUES (%s,'benly_2hand','manual',%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(pid,key,p.name.strip(),p.category,p.price,p.size,p.condition,p.caption,Jsonb(p.measurements),Jsonb([{"url":u,"type":"image"} for u in p.images])))
+        c.execute("""INSERT INTO products(id,source_account,source_type,source_key,name,category,price,size,condition,material,caption,measurements,media)
+        VALUES (%s,'benly_2hand','manual',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",(pid,key,p.name.strip(),p.category,p.price,p.size,p.condition,p.material,p.caption,Jsonb(p.measurements),Jsonb([{"url":u,"type":"image"} for u in p.images])))
     return {"id":pid,"status":"review"}
 
 class Bulk(BaseModel):

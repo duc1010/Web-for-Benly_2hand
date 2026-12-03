@@ -3,6 +3,8 @@ import os
 import re
 import hashlib
 import tempfile
+import shutil
+import json
 import threading
 import time
 from pathlib import Path
@@ -15,6 +17,7 @@ from pydantic import BaseModel
 from psycopg.types.json import Jsonb
 from backend.db import connect
 from backend.parser import extract
+from backend.stock_policy import classify
 
 ACCOUNT="benly_2hand"
 MEDIA=Path(os.getenv("MEDIA_ROOT","/data/media"))
@@ -148,11 +151,11 @@ def interval():
     try:return max(15,min(1440,int(os.getenv("IG_SYNC_MINUTES","30"))))
     except ValueError:return 30
 
-def collect(uid,days=30):
+def collect(uid,days=30,progress=None):
     # Recent-window reconciliation, bounded; no untrusted paging URL or token forwarding.
-    cutoff=datetime.now(timezone.utc)-timedelta(days=days)
+    cutoff=datetime.now(timezone.utc)-timedelta(days=days) if days is not None else None
     after=None;seen=set();posts=[];complete=False
-    for _ in range(20):
+    for page in range(100 if days is None else 20):
         params={"fields":FIELDS,"limit":50}
         if after:params["after"]=after
         d=graph(uid+"/media",params)
@@ -162,14 +165,15 @@ def collect(uid,days=30):
         for p in data:
             ts=timestamp(p.get("timestamp"))
             if not ts:continue
-            if ts<cutoff:old=True;continue
+            if cutoff is not None and ts<cutoff:old=True;continue
             mid=str(p.get("id",""))
             if mid.isdigit() and mid not in seen:seen.add(mid);posts.append(p)
+        if progress:progress({"phase":"scan","pages":page+1,"scanned":len(posts)})
         paging=d.get("paging") or {}
         after=(paging.get("cursors") or {}).get("after")
         if not paging.get("next") or not data:complete=True;break
         # Do not assume order: continue paging up to the cap, including older posts.
-        if old and all(timestamp(p.get("timestamp")) and timestamp(p["timestamp"])<cutoff for p in data):
+        if cutoff is not None and old and all(timestamp(p.get("timestamp")) and timestamp(p["timestamp"])<cutoff for p in data):
             complete=True;break
         if not after:break
     return posts,complete
@@ -186,9 +190,20 @@ def next_status(old,parsed,changed):
     if old=="available" and changed:return "review"
     return old
 
-def upsert(c,post,media,missing):
+def auto_publish():
+    with connect() as c:
+        row=c.execute("SELECT value FROM app_settings WHERE key='ig_auto_publish'").fetchone()
+    return bool(row and row["value"] is True)
+
+def media_signature(post):
+    children=post.get("children") or {}
+    nodes=children.get("data",[]) if post.get("media_type")=="CAROUSEL_ALBUM" else [post]
+    return hashlib.sha256(json.dumps([[str(n.get("id","")),n.get("media_type")] for n in nodes]).encode()).hexdigest()
+
+def upsert(c,post,media,missing,allow_available=False):
     mid=str(post["id"]);caption=str(post.get("caption") or "")
     posted=timestamp(post.get("timestamp"));parsed=extract(caption)
+    signature=media_signature(post) if not missing else ""
     existing=c.execute("SELECT p.* FROM products p JOIN ig_links l ON l.product_id=p.id WHERE l.graph_id=%s FOR UPDATE OF p",(mid,)).fetchone()
     if not existing:existing=choose_match(c,caption,posted)
     url=post.get("permalink")
@@ -210,13 +225,17 @@ def upsert(c,post,media,missing):
             parsed["size"] if update_review and changed else existing["size"],
             Jsonb(parsed["measurements"] if update_review and changed else existing["measurements"]),
             parsed["condition"] if update_review and changed else existing["condition"],pid))
+        if signature:c.execute("UPDATE ig_links SET media_signature=%s WHERE graph_id=%s",(signature,mid))
+        if update_review and changed:c.execute("UPDATE products SET material=%s WHERE id=%s",(parsed["material"],pid))
         return "updated" if changed else "seen",status=="sold" and existing["status"]!="sold",existing["status"]=="reserved" and parsed["inferred_status"]=="sold"
     pid="ig_"+mid
     c.execute("""INSERT INTO products(id,source_account,source_type,source_key,caption,posted_at,name,category,price,size,measurements,condition,media,source_url,inferred_status)
         VALUES (%s,'benly_2hand','graph',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (pid,mid,caption,posted,parsed["name"],parsed["category"],parsed["price"],parsed["size"],Jsonb(parsed["measurements"]),parsed["condition"],Jsonb(media),url,parsed["inferred_status"]))
-    c.execute("INSERT INTO ig_links(graph_id,product_id) VALUES (%s,%s)",(mid,pid))
-    return "new",False,False
+    c.execute("INSERT INTO ig_links(graph_id,product_id,media_signature) VALUES (%s,%s,%s)",(mid,pid,signature))
+    status=classify({**parsed,"caption":caption,"posted_at":posted,"media":media},allow_available and not missing)
+    c.execute("UPDATE products SET material=%s,status=%s WHERE id=%s",(parsed["material"],status,pid))
+    return "new",status=="sold",False
 
 def sync(mode):
     with connect() as lock:
@@ -224,21 +243,32 @@ def sync(mode):
         run=uuid4();state="failed";report={}
         try:
             with connect() as c:c.execute("INSERT INTO ig_sync_runs(id,mode,status) VALUES (%s,%s,'running')",(run,mode))
-            ident=identity();posts,complete=collect(ident["id"])
-            report={"new":0,"updated":0,"seen":0,"auto_sold":0,"reserved_conflict":0,"media_missing":0,"scanned":len(posts),"window_days":30,"complete_window":complete}
+            def progress(report):
+                with connect() as c:c.execute("UPDATE ig_sync_runs SET report=%s WHERE id=%s",(Jsonb(report),run))
+            ident=identity();days=None if mode=="history" else 30
+            posts,complete=collect(ident["id"],days,progress)
+            allow_available=auto_publish() and mode!="history"
+            report={"new":0,"updated":0,"seen":0,"auto_sold":0,"reserved_conflict":0,"media_missing":0,"scanned":len(posts),"window_days":days,"complete_window":complete,"phase":"media","processed":0}
+            progress(report)
             for p in posts:
+                if shutil.disk_usage(MEDIA).free < 8*1024**3:
+                    report["error"]="Dung lượng trống Docker dưới 8 GiB; dừng an toàn. Chạy lại sau khi giải phóng."
+                    break
                 # Existing complete media can be reused; new posts download only from allowed CDN.
                 with connect() as c:
-                    old=c.execute("SELECT p.media,p.caption FROM products p JOIN ig_links l ON l.product_id=p.id WHERE l.graph_id=%s",(str(p["id"]),)).fetchone()
+                    old=c.execute("SELECT p.media,p.caption,l.media_signature FROM products p JOIN ig_links l ON l.product_id=p.id WHERE l.graph_id=%s",(str(p["id"]),)).fetchone()
                 # Re-fetch if caption changed or no image; preserve local bytes for known complete posts.
                 # Also re-fetch albums to recover partial downloads (content hashes deduplicate).
-                if old and old["caption"]==str(p.get("caption") or "") and any(m.get("type")=="image" for m in old["media"]) and p.get("media_type")=="IMAGE":
+                if old and old["media"] and (old["media_signature"]==media_signature(p) or (p.get("media_type")=="IMAGE" and any(m.get("type")=="image" for m in old["media"]))):
                     media,missing=old["media"],0
                 else:media,missing=media_items(p)
                 with connect() as c:
-                    typ,sold,conflict=upsert(c,p,media,missing)
+                    typ,sold,conflict=upsert(c,p,media,missing,allow_available)
                 report[typ]+=1;report["auto_sold"]+=int(sold);report["reserved_conflict"]+=int(conflict);report["media_missing"]+=missing
-            state="success" if complete and not report["media_missing"] and not report["reserved_conflict"] else "partial"
+                report["processed"]+=1
+                if report["processed"]%5==0:progress(report)
+            report["phase"]="done"
+            state="success" if complete and not report.get("error") and not report["media_missing"] and not report["reserved_conflict"] else "partial"
         except SyncError as e:report["error"]=str(e)
         except Exception:report["error"]="Lỗi đồng bộ nội bộ. Kiểm tra cấu hình và database; không ghi token vào log."
         finally:
@@ -258,7 +288,7 @@ def scheduler(stop):
 def status():
     with connect() as c:
         runs=c.execute("SELECT * FROM ig_sync_runs ORDER BY started_at DESC LIMIT 20").fetchall()
-    return {"configured":bool(os.getenv("IG_ACCESS_TOKEN","").strip()),"enabled":enabled(),"interval_minutes":interval(),"account":ACCOUNT,"runs":runs}
+    return {"configured":bool(os.getenv("IG_ACCESS_TOKEN","").strip()),"enabled":enabled(),"auto_publish":auto_publish(),"interval_minutes":interval(),"account":ACCOUNT,"runs":runs}
 
 @router.post("/check")
 def check():
@@ -277,6 +307,31 @@ def settings(p:Toggle):
     return {"enabled":p.enabled}
 
 @router.post("/sync")
-def manual_sync():
-    try:return sync("manual")
+def manual_sync(history:bool=False):
+    try:return sync("history" if history else "manual")
     except SyncError as e:raise HTTPException(409,str(e))
+
+class PublishToggle(BaseModel):
+    enabled:bool
+
+@router.put("/publish-policy")
+def publish_policy(p:PublishToggle):
+    with connect() as c:c.execute("INSERT INTO app_settings(key,value) VALUES ('ig_auto_publish',%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",(Jsonb(p.enabled),))
+    return {"enabled":p.enabled}
+
+class ClassifyRequest(BaseModel):
+    apply:bool=False
+
+@router.post("/classify")
+def classify_existing(p:ClassifyRequest):
+    allowed=auto_publish()
+    counts={"sold":0,"available":0,"review":0}
+    with connect() as c:
+        query="SELECT * FROM products WHERE status='review' AND source_type IN ('graph','export') ORDER BY id"
+        if p.apply:query+=" FOR UPDATE"
+        for row in c.execute(query).fetchall():
+            result=classify(row,allowed and row["source_type"]=="graph")
+            counts[result]+=1
+            if p.apply and result!="review":
+                c.execute("UPDATE products SET status=%s,updated_at=now() WHERE id=%s",(result,row["id"]))
+    return {"applied":p.apply,"counts":counts,"auto_publish":allowed}

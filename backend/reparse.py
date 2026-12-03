@@ -16,6 +16,7 @@ def changes(row):
         # Preserve manually edited fields even if product is still in review.
         if row[key]==old[key] and new[key]!=row[key]:
             result[key]=new[key]
+    if not row.get("material") and new.get("material"):result["material"]=new["material"]
     return result
 
 def main():

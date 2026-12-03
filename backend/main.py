@@ -34,7 +34,7 @@ async def lifespan(app):
     try:yield
     finally:stop.set()
 
-app=FastAPI(title="BENLY V3.2 local development",lifespan=lifespan)
+app=FastAPI(title="BENLY V3.4 local development",lifespan=lifespan)
 
 def admin(credentials:HTTPBasicCredentials=Depends(security)):
     expected=os.environ["ADMIN_PASSWORD"]
@@ -53,6 +53,7 @@ class ProductUpdate(BaseModel):
     size:str=Field(default="",max_length=80)
     measurements:dict=Field(default_factory=dict)
     condition:str=Field(default="",max_length=100)
+    material:str=Field(default="",max_length=300)
     status:Literal["review","available","sold","hidden"]
 
 class OrderIn(BaseModel):
@@ -77,7 +78,7 @@ def public_product(p):
     return {"id":p["id"],"name":p["name"],"category":p["category"],"price":p["price"],
             "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],
             "image":images[0] if images else "", "images":images,"media":p["media"],
-            "measurements":p["measurements"],"condition":p["condition"],
+            "measurements":p["measurements"],"condition":p["condition"],"material":p["material"],
             "caption":p["caption"],"note":"Số đo được giữ theo cách ghi của shop."}
 
 @app.get("/api/products")
@@ -112,8 +113,8 @@ def update_product(pid:str,p:ProductUpdate):
         if p.status=="available" and (not p.price or not p.name.strip() or not any(m.get("type")=="image" for m in old["media"])):
             raise HTTPException(422,"Available products need confirmed price, name and an image")
         if p.status=="sold" and (not p.price or not p.name.strip()):raise HTTPException(422,"Sold archive requires a name and price; use hidden if unknown")
-        c.execute("""UPDATE products SET name=%s,category=%s,price=%s,size=%s,measurements=%s,condition=%s,status=%s,updated_at=now() WHERE id=%s""",
-            (p.name.strip(),p.category,p.price,p.size,Jsonb(p.measurements),p.condition,p.status,pid))
+        c.execute("""UPDATE products SET name=%s,category=%s,price=%s,size=%s,measurements=%s,condition=%s,material=%s,status=%s,updated_at=now() WHERE id=%s""",
+            (p.name.strip(),p.category,p.price,p.size,Jsonb(p.measurements),p.condition,p.material,p.status,pid))
     return {"ok":True}
 
 @app.post("/api/admin/parse",dependencies=[Depends(admin)])
@@ -162,7 +163,7 @@ def change_order(oid:UUID,p:OrderState):
         rows=c.execute("SELECT id,status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
         if any(x["status"]!="reserved" for x in rows):raise HTTPException(409,"Reservation conflict")
         c.execute("UPDATE orders SET status=%s WHERE id=%s",(p.status,oid))
-        c.execute("UPDATE products SET status=%s,updated_at=now() WHERE id=ANY(%s)",("sold" if p.status=="confirmed" else "available",ids))
+        c.execute("UPDATE products SET status=CASE WHEN %s OR inferred_status='sold' THEN 'sold' ELSE 'available' END,updated_at=now() WHERE id=ANY(%s)",(p.status=="confirmed",ids))
     return {"ok":True}
 
 @app.get("/")

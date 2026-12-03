@@ -1,0 +1,14 @@
+import unittest
+from datetime import datetime,timezone,timedelta
+from backend.stock_policy import classify
+class StockTests(unittest.TestCase):
+    def setUp(self):
+        self.now=datetime.now(timezone.utc)
+        self.p={"name":"BAGGY JEANS","price":280000,"category":"Jeans","status":"review","inferred_status":"unknown","caption":"Giá: 280","posted_at":self.now,"measurements":{"waist_unspecified_cm":"84–90","length_cm":104,"leg_opening_cm":30,"thigh_cm":34},"media":[{"type":"image"}]}
+    def test_default(self):self.assertEqual(classify(self.p,now=self.now),"review")
+    def test_sold(self):self.assertEqual(classify({**self.p,"inferred_status":"sold"}),"sold")
+    def test_opt_in(self):self.assertEqual(classify(self.p,True,self.now),"available")
+    def test_old(self):self.assertEqual(classify({**self.p,"posted_at":self.now-timedelta(days=31)},True,self.now),"review")
+    def test_missing(self):self.assertEqual(classify({**self.p,"measurements":{}},True,self.now),"review")
+    def test_reserved(self):self.assertEqual(classify({**self.p,"status":"reserved","inferred_status":"sold"},True,self.now),"reserved")
+    def test_ambiguous(self):self.assertEqual(classify({**self.p,"caption":"SOLD? Còn hàng?"},True,self.now),"review")
