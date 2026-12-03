@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
 from backend.ai import suggest
 from backend.parser import extract
-from backend.instagram import router as instagram_router, scheduler
+from backend.instagram import router as instagram_router, scheduler, recover_interrupted
 from backend.admin_v31 import router as admin_v31, ai_enabled as admin_v31_ai_enabled
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -28,6 +28,7 @@ async def lifespan(app):
     if len(password)<12 or password.startswith("CHANGE_ME"):
         raise RuntimeError("Set a strong ADMIN_PASSWORD in .env (at least 12 characters)")
     init_db()
+    recover_interrupted()
     stop=threading.Event()
     worker=threading.Thread(target=scheduler,args=(stop,),daemon=True)
     worker.start()

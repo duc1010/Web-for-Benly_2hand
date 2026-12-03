@@ -250,7 +250,11 @@ def sync(mode):
             allow_available=auto_publish() and mode!="history"
             report={"new":0,"updated":0,"seen":0,"auto_sold":0,"reserved_conflict":0,"media_missing":0,"scanned":len(posts),"window_days":days,"complete_window":complete,"phase":"media","processed":0}
             progress(report)
+            baseline_used=shutil.disk_usage(MEDIA).used
             for p in posts:
+                if mode=="history" and shutil.disk_usage(MEDIA).used-baseline_used>=3*1024**3:
+                    report["error"]="Giới hạn tăng dung lượng 3 GiB mỗi lượt lịch sử. Kiểm tra dung lượng Windows rồi chạy tiếp."
+                    break
                 if shutil.disk_usage(MEDIA).free < 8*1024**3:
                     report["error"]="Dung lượng trống Docker dưới 8 GiB; dừng an toàn. Chạy lại sau khi giải phóng."
                     break
@@ -275,6 +279,11 @@ def sync(mode):
             with connect() as c:c.execute("UPDATE ig_sync_runs SET status=%s,report=%s,finished_at=now() WHERE id=%s",(state,Jsonb(report),run))
             lock.execute("SELECT pg_advisory_unlock(%s)",(LOCK,))
         return {"status":state,"report":report}
+
+def recover_interrupted():
+    with connect() as c:
+        if c.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok",(LOCK,)).fetchone()["ok"]:
+            c.execute("UPDATE ig_sync_runs SET status='partial',finished_at=now(),report=report || %s WHERE status='running'",(Jsonb({"error":"Phiên bị gián đoạn; có thể chạy lại, dữ liệu đã commit được giữ."}),))
 
 def scheduler(stop):
     last=float("-inf")
