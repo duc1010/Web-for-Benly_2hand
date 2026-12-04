@@ -84,3 +84,6 @@ Supersedes the three-field visual preview. `visual-color-graphic-v3` returns exa
 
 ### V3.6.2 Color + Graphic multi-image
 Analyze up to three distinct local images sequentially. Color is the plurality of known colors (ties unknown); any positive graphic observation yields present, otherwise unknown at product level. `docker compose exec web python -m backend.vision_preview --limit 10 --max-images 3 --save` persists only cached suggestions. Admin detail has AI preview, use suggestion, manual review and explicit confirmation. Plain requires human confirmation. Storefront filters use only verified attributes for current media hash. No product facts or stock updates. Existing categories and material are unchanged. No automatic sync-time AI.
+
+### V3.7 storefront-first
+Remove decorative demo hero and old title-based category tabs from storefront; put brand story under About. Vietnamese retail interface, color swatches, graphic buttons, measurement filters (waist, length, opening, thigh), reset controls. Only previously approved products appear; no stock changes or automatic publication. Keep technical messages in admin, not customer pages. Existing product titles remain merchant-defined.
