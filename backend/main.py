@@ -13,6 +13,7 @@ from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
 from backend.ai import suggest,preserve_history
+from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts
 from backend.parser import extract
 from backend.instagram import router as instagram_router, scheduler, recover_interrupted
 from backend.admin_v31 import router as admin_v31, ai_enabled as admin_v31_ai_enabled
@@ -80,7 +81,7 @@ def public_product(p):
             "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],
             "image":images[0] if images else "", "images":images,"media":p["media"],
             "measurements":p["measurements"],"condition":p["condition"],"material":p["material"],
-            "caption":p["caption"],"note":"Số đo được giữ theo cách ghi của shop."}
+            "caption":p["caption"],**verified_facts(p),"note":"Số đo được giữ theo cách ghi của shop."}
 
 @app.get("/api/products")
 def products():
@@ -103,7 +104,7 @@ def review(status:Literal["all","review","available","sold","reserved","hidden"]
     with connect() as c:
         total=c.execute("SELECT count(*) AS n FROM products"+where,args).fetchone()["n"]
         rows=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id LIMIT %s OFFSET %s",args+(limit,offset)).fetchall()
-    return {"total":total,"items":rows}
+    return {"total":total,"items":[{**r,"vision_media_hash":media_hash(r["media"]),"vision_current":verified_facts(r)} for r in rows]}
 
 @app.patch("/api/admin/products/{pid}",dependencies=[Depends(admin)])
 def update_product(pid:str,p:ProductUpdate):
@@ -133,6 +134,34 @@ def ai_product(pid:str):
     with connect() as c:
         c.execute("UPDATE products SET ai_suggestion=%s WHERE id=%s AND caption=%s",(Jsonb(result),pid,row["caption"]))
     return {"suggestion":result,"review_required":True}
+
+class VisionReview(BaseModel):
+    color:Literal["black","blue","gray","white","brown","beige","green","red","yellow","orange","pink","purple","multicolor","other","unknown"]
+    graphic:Literal["present","plain","unknown"]
+    media_hash:str
+
+@app.post("/api/admin/products/{pid}/vision",dependencies=[Depends(admin)])
+def vision_product(pid:str):
+    if not admin_v31_ai_enabled():raise HTTPException(409,"AI is disabled in Settings")
+    with connect() as c:
+        row=c.execute("SELECT media FROM products WHERE id=%s",(pid,)).fetchone()
+    if not row:raise HTTPException(404,"Product not found")
+    try:result=vision_preview(row["media"])
+    except Exception:raise HTTPException(503,"Vision failed; check Ollama and local images")
+    with connect() as c:
+        if c.execute("UPDATE products SET vision_suggestion=%s WHERE id=%s AND media=%s",(Jsonb(result),pid,Jsonb(row["media"]))).rowcount!=1:
+            raise HTTPException(409,"Media changed; retry")
+    return {"suggestion":result}
+
+@app.put("/api/admin/products/{pid}/vision",dependencies=[Depends(admin)])
+def confirm_vision(pid:str,p:VisionReview):
+    with connect() as c:
+        row=c.execute("SELECT media FROM products WHERE id=%s FOR UPDATE",(pid,)).fetchone()
+        if not row:raise HTTPException(404,"Product not found")
+        if p.media_hash!=media_hash(row["media"]):raise HTTPException(409,"Media changed; reopen product")
+        if not any(m.get("type")=="image" for m in row["media"]):raise HTTPException(422,"No product image")
+        c.execute("UPDATE products SET vision_verified=%s WHERE id=%s",(Jsonb(p.model_dump()),pid))
+    return {"verified":p.model_dump()}
 
 @app.post("/api/orders",status_code=201)
 def order(p:OrderIn):

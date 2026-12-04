@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from PIL import Image
-from backend.vision_preview import image_payload,VisualFacts,preview
+from backend.vision_preview import image_payload,VisualFacts,preview,aggregate,media_hash,verified_facts
 from pydantic import ValidationError
 
 class VisionPreviewTests(unittest.TestCase):
@@ -32,10 +32,20 @@ class VisionPreviewTests(unittest.TestCase):
     def test_preview_schema_and_payload(self,post,payload):
         post.return_value.json.return_value={"message":{"content":'{"color":"black","graphic":"present"}'}}
         r=preview([{"type":"image","url":"/media/test.jpg"}])
-        self.assertEqual(r["version"],"visual-color-graphic-v3")
+        self.assertEqual(r["version"],"visual-color-graphic-v4")
         self.assertEqual(set(r["visual_suggestion"]),{"color","graphic"})
         self.assertTrue(r["review_required"])
         body=post.call_args.kwargs["json"]
         self.assertEqual(set(body["format"]["properties"]),set(r["visual_suggestion"]))
         self.assertEqual(body["messages"][0]["images"],["test-image"])
         self.assertFalse(body["think"])
+
+    def test_aggregate(self):
+        self.assertEqual(aggregate([{"color":"blue","graphic":"not_visible"},{"color":"blue","graphic":"present"},{"color":"gray","graphic":"unknown"}]),{"color":"blue","graphic":"present"})
+        self.assertEqual(aggregate([{"color":"black","graphic":"not_visible"},{"color":"blue","graphic":"not_visible"}]),{"color":"unknown","graphic":"unknown"})
+    def test_verified_stale(self):
+        media=[{"type":"image","url":"/media/x.jpg"}]
+        row={"media":media,"vision_verified":{"media_hash":media_hash(media),"color":"blue","graphic":"plain"}}
+        self.assertEqual(verified_facts(row),{"color":"blue","graphic":"plain"})
+        row["media"]=[]
+        self.assertEqual(verified_facts(row),{"color":"unknown","graphic":"unknown"})

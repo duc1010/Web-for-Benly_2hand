@@ -64,3 +64,6 @@ CREATE TABLE IF NOT EXISTS ig_sync_runs (
 
 ALTER TABLE products ADD COLUMN IF NOT EXISTS material text NOT NULL DEFAULT '';
 ALTER TABLE ig_links ADD COLUMN IF NOT EXISTS media_signature text NOT NULL DEFAULT '';
+
+ALTER TABLE products ADD COLUMN IF NOT EXISTS vision_suggestion jsonb;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS vision_verified jsonb;

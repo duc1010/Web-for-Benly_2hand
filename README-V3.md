@@ -81,3 +81,6 @@ The read-only visual preview (`visual-color-art-v2`) returns exactly `color`, `p
 
 ### V3.6.1 preview: Color + Graphic
 Supersedes the three-field visual preview. `visual-color-graphic-v3` returns exactly `color` and `graphic`. Graphic includes visible printed or embroidered decorative artwork/lettering, without distinguishing the technique. Values: present, not_visible, unknown. The latter two are image-level observations, not verified whole-product absence. No database changes, and no storefront filters yet. Retest with `docker compose exec web python -m backend.vision_preview --limit 10`.
+
+### V3.6.2 Color + Graphic multi-image
+Analyze up to three distinct local images sequentially. Color is the plurality of known colors (ties unknown); any positive graphic observation yields present, otherwise unknown at product level. `docker compose exec web python -m backend.vision_preview --limit 10 --max-images 3 --save` persists only cached suggestions. Admin detail has AI preview, use suggestion, manual review and explicit confirmation. Plain requires human confirmation. Storefront filters use only verified attributes for current media hash. No product facts or stock updates. Existing categories and material are unchanged. No automatic sync-time AI.

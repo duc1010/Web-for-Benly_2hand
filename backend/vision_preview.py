@@ -1,7 +1,9 @@
-"""Read-only experimental image classification. No name/caption supplied to model."""
+"""Bounded visual classification, optional suggestion storage. No name/caption supplied to model."""
 import argparse
 import base64
 import io
+import hashlib
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -11,8 +13,9 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict
 from backend.ai import model_name, LOCK
 from backend.db import connect
+from psycopg.types.json import Jsonb
 
-VISION_VERSION="visual-color-graphic-v3"
+VISION_VERSION="visual-color-graphic-v4"
 
 class VisualFacts(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
@@ -34,15 +37,16 @@ def image_payload(url,root):
         img.save(buf,format="JPEG",quality=85)
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
-def preview(media):
-    root=os.getenv("MEDIA_ROOT","/data/media")
-    payload=None;source=None
-    for item in media:
-        if not isinstance(item,dict) or item.get("type")!="image":continue
-        try:payload=image_payload(item.get("url"),root)
-        except (OSError,ValueError):continue
-        source=item["url"];break
-    if payload is None:raise ValueError("No readable local image")
+def media_hash(media):
+    return hashlib.sha256(json.dumps(media,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+
+def verified_facts(row):
+    v=row.get("vision_verified") or {}
+    if not isinstance(v,dict) or v.get("media_hash")!=media_hash(row["media"]):
+        return {"color":"unknown","graphic":"unknown"}
+    return {"color":v.get("color","unknown"),"graphic":v.get("graphic","unknown")}
+
+def infer_image(payload):
     prompt=("Inspect only the garment in the supplied image. Return exactly two fields. "
             "color: dominant visible base color of garment, ignore background, labels and small decorations. "
             "Use multicolor only if several base colors are prominent with no dominant color; unknown if uncertain. "
@@ -62,28 +66,73 @@ def preview(media):
     data=r.json()
     if data.get("done_reason")=="length":raise ValueError("Vision output truncated")
     facts=VisualFacts.model_validate_json(data["message"]["content"]).model_dump()
-    return {"version":VISION_VERSION,"image":source,"model":model_name(),"visual_suggestion":facts,"review_required":True}
+    return facts
+
+def aggregate(observations):
+    colors=[x["color"] for x in observations if x["color"] not in ("unknown","other")]
+    counts=Counter(colors)
+    ranked=counts.most_common()
+    color=ranked[0][0] if ranked and (len(ranked)==1 or ranked[0][1]>ranked[1][1]) else "unknown"
+    if not colors and observations and all(x["color"]=="other" for x in observations):color="other"
+    graphic="present" if any(x["graphic"]=="present" for x in observations) else "unknown"
+    # No positive image evidence is not proof of product-wide absence.
+    return {"color":color,"graphic":graphic}
+
+def preview(media,max_images=3):
+    if not 1<=max_images<=3:raise ValueError("max_images must be 1..3")
+    root=os.getenv("MEDIA_ROOT","/data/media")
+    sources=[];observations=[];errors=[];seen=set()
+    for item in media:
+        if len(sources)>=max_images:break
+        if not isinstance(item,dict) or item.get("type")!="image":continue
+        url=item.get("url")
+        if not isinstance(url,str) or url in seen:continue
+        seen.add(url)
+        try:payload=image_payload(url,root)
+        except (OSError,ValueError) as e:
+            errors.append({"image":url,"error":type(e).__name__});continue
+        sources.append(url)
+        # Keep errors visible; never cache a partial API failure as a success.
+        facts=infer_image(payload)
+        observations.append({"image":url,**facts})
+    if not observations:raise ValueError("No readable local image")
+    return {"version":VISION_VERSION,"model":model_name(),"media_hash":media_hash(media),
+            "images":sources,"image_count":len(sources),"image_results":observations,"skipped_images":errors,
+            "visual_suggestion":aggregate(observations),"review_required":True,"max_images":max_images}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--limit",type=int,default=3)
     p.add_argument("--id",help="Preview one product ID")
+    p.add_argument("--max-images",type=int,choices=[1,2,3],default=3)
+    p.add_argument("--save",action="store_true",help="Save suggestions only")
     args=p.parse_args()
-    if not 1<=args.limit<=10:p.error("limit must be 1..10")
+    if not 1<=args.limit<=100:p.error("limit must be 1..100")
     with connect() as c:
         if args.id:
-            rows=c.execute("SELECT id,media FROM products WHERE id=%s",(args.id,)).fetchall()
+            rows=c.execute("SELECT id,media,vision_suggestion FROM products WHERE id=%s",(args.id,)).fetchall()
         else:
-            rows=c.execute("SELECT id,media FROM products WHERE source_type IN ('graph','export') AND jsonb_path_exists(media, '$[*] ? (@.type == \"image\")') ORDER BY posted_at DESC NULLS LAST,id LIMIT %s",(args.limit,)).fetchall()
-    ok=0;errors=0
+            rows=c.execute("SELECT id,media,vision_suggestion FROM products WHERE source_type IN ('graph','export') AND jsonb_path_exists(media, '$[*] ? (@.type == \"image\")') ORDER BY posted_at DESC NULLS LAST,id").fetchall()
+    ok=0;errors=0;attempted=0;skipped=0
     for row in rows:
+        if attempted>=args.limit:break
+        cache=row["vision_suggestion"] or {}
+        if args.save and not args.id and cache.get("version")==VISION_VERSION and cache.get("model")==model_name() and cache.get("media_hash")==media_hash(row["media"]) and cache.get("max_images")==args.max_images:
+            skipped+=1;continue
+        attempted+=1
         try:
-            print(json.dumps({"id":row["id"],**preview(row["media"])},ensure_ascii=False),flush=True)
+            result=preview(row["media"],args.max_images)
+            if args.save:
+                with connect() as c:
+                    changed=c.execute("UPDATE products SET vision_suggestion=%s WHERE id=%s AND media=%s",(Jsonb(result),row["id"],Jsonb(row["media"]))).rowcount
+                    if changed!=1:raise ValueError("Media changed; retry")
+            print(json.dumps({"id":row["id"],**result},ensure_ascii=False),flush=True)
             ok+=1
         except Exception as e:
             print(json.dumps({"id":row["id"],"error":type(e).__name__,"reason":str(e)[:250]},ensure_ascii=False),flush=True)
             errors+=1
-    print(f"VISION PREVIEW ONLY: {ok} success, {errors} errors. No database changes.")
-    if errors or not ok:raise SystemExit(1)
+            if errors>=3:break
+    print(f"VISION {'SAVE SUGGESTIONS' if args.save else 'PREVIEW ONLY'}: {ok} success, {errors} errors, {skipped} cached. No product facts or inventory changes.")
+    if errors or (not ok and not skipped):raise SystemExit(1)
 
 if __name__=="__main__":main()
