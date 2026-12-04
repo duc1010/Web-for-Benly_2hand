@@ -78,3 +78,6 @@ Product names are merchant-defined; name and category are excluded from AI schem
 
 ### V3.6 preview: color and artwork only
 The read-only visual preview (`visual-color-art-v2`) returns exactly `color`, `printed_graphic`, and `embroidered_graphic`. Each artwork field is present/not_visible/unknown; not_visible is limited to the selected image. No visual form, pattern, pockets, carpenter, wash or material classification. Merchant names, existing descriptions/material, legacy categories and caption facts are unchanged. Run `docker compose exec web python -m backend.vision_preview --limit 3` to retest. No automatic database writes or storefront filtering; human validation is still needed.
+
+### V3.6.1 preview: Color + Graphic
+Supersedes the three-field visual preview. `visual-color-graphic-v3` returns exactly `color` and `graphic`. Graphic includes visible printed or embroidered decorative artwork/lettering, without distinguishing the technique. Values: present, not_visible, unknown. The latter two are image-level observations, not verified whole-product absence. No database changes, and no storefront filters yet. Retest with `docker compose exec web python -m backend.vision_preview --limit 10`.
