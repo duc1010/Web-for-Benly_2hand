@@ -1,9 +1,9 @@
 import unittest
-from backend.ai import Extraction,compare,price_value,compact_caption
+from backend.ai import Extraction,compare,price_value,compact_caption,preserve_history
 
 def result(**kwargs):
     fields=dict.fromkeys(Extraction.model_fields,None)
-    fields.update(name="BAGGY JEANS",category="Jeans",status="unknown")
+    fields.update(status="unknown")
     fields.update(kwargs)
     return Extraction.model_validate(fields)
 
@@ -44,11 +44,11 @@ class AIAuditTests(unittest.TestCase):
 
     def test_scalar_waist_not_range(self):
         caption="CARGO JEANS\nSOLD\nEo: 79 | Dài: 103\nGiá: 195"
-        good=compare(caption,result(name="CARGO JEANS",category="Cargo",gia="195",eo="79",loai_eo="eo",dai="103",status="sold"))
+        good=compare(caption,result(gia="195",eo="79",loai_eo="eo",dai="103",status="sold"))
         self.assertTrue(good["agreement"],good["differences"])
-        bad=compare(caption,result(name="CARGO JEANS",category="Jeans",gia="195",eo="79-103",loai_eo="eo",dai="103",status="sold"))
+        bad=compare(caption,result(gia="195",eo="79-103",loai_eo="eo",dai="103",status="sold"))
         self.assertFalse(bad["agreement"])
-        self.assertEqual({d["field"] for d in bad["differences"]},{"category","waist_unspecified_cm"})
+        self.assertEqual({d["field"] for d in bad["differences"]},{"waist_unspecified_cm"})
     def test_waist_type_error_visible(self):
         caption="BAGGY JEANS\nEo: 80\nGiá: 180"
         r=compare(caption,result(gia="180",eo="80",loai_eo="ngang eo"))
@@ -60,3 +60,17 @@ class AIAuditTests(unittest.TestCase):
     def test_other_pipe_lines_unchanged(self):
         c="Giá: 180 | Giá cũ: 250\nEo: 80 | chưa xác nhận"
         self.assertEqual(compact_caption(c),c)
+
+    def test_name_category_out_of_scope(self):
+        for name in ("CUSTOM (not lg)","ELEVEN CARPENTER","CARGO CAMO"):
+            r=compare(name+"\nEo: 80\nGiá: 180",result(gia="180",eo="80",loai_eo="eo"))
+            self.assertTrue(r["agreement"])
+            self.assertNotIn("name",r["ai"])
+            self.assertNotIn("category",r["regex"])
+            self.assertEqual(r["excluded_fields"],["name","category"])
+    def test_history_kept(self):
+        old={"version":"caption-audit-v3","agreement":False,"previous_v2":{"version":"caption-audit-v2"}}
+        new=preserve_history({"version":"caption-audit-v4"},old)
+        self.assertFalse(new["previous_v3"]["agreement"])
+        self.assertNotIn("previous_v2",new["previous_v3"])
+        self.assertEqual(new["previous_v2"]["version"],"caption-audit-v2")

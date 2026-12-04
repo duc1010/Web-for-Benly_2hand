@@ -72,3 +72,6 @@ Flat Vietnamese-key schema, two synthetic few-shot examples, one waist value/typ
 
 ### V3.5.2 caption audit v3
 Separate recognized measurement labels onto individual lines for AI input, with original caption retained for validation. Add scalar-waist and Cargo Jeans examples and explicit category precedence. Retest unchanged previous v2 captions: `docker compose exec web python -m backend.audit_ai --limit 10 --previous-v2 --save`. Preserve both prior versions when available. For previously unaudited captions use `--fresh` (not with previous flags). No fallback overwrites model outputs to inflate agreement. Regression tests validate comparison, not live model accuracy. No stock or product facts are changed.
+
+### V3.5.3 explicit caption facts
+Product names are merchant-defined; name and category are excluded from AI schema and scoring. Existing product names and categories are unchanged; legacy categories are not image-verified. Retest old v3 with `--previous-v3` or use `--fresh` for new products. Prior audit versions remain available. Scope is narrower; do not compare full v3 and facts-only v4 rates as model improvements. Experimental visual preview is read-only; see `python -m backend.vision_preview --help`.

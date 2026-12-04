@@ -12,7 +12,7 @@ from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
-from backend.ai import suggest
+from backend.ai import suggest,preserve_history
 from backend.parser import extract
 from backend.instagram import router as instagram_router, scheduler, recover_interrupted
 from backend.admin_v31 import router as admin_v31, ai_enabled as admin_v31_ai_enabled
@@ -35,7 +35,7 @@ async def lifespan(app):
     try:yield
     finally:stop.set()
 
-app=FastAPI(title="BENLY V3.5.2 caption audit",lifespan=lifespan)
+app=FastAPI(title="BENLY V3.5.3 facts audit",lifespan=lifespan)
 
 def admin(credentials:HTTPBasicCredentials=Depends(security)):
     expected=os.environ["ADMIN_PASSWORD"]
@@ -125,10 +125,10 @@ def parse_caption(p:CaptionIn):
 @app.post("/api/admin/products/{pid}/ai",dependencies=[Depends(admin)])
 def ai_product(pid:str):
     with connect() as c:
-        row=c.execute("SELECT caption FROM products WHERE id=%s",(pid,)).fetchone()
+        row=c.execute("SELECT caption,ai_suggestion FROM products WHERE id=%s",(pid,)).fetchone()
     if not row:raise HTTPException(404,"Product not found")
     if not admin_v31_ai_enabled():raise HTTPException(409,"AI is disabled in Settings")
-    try:result=suggest(row["caption"])
+    try:result=preserve_history(suggest(row["caption"]),row["ai_suggestion"])
     except Exception:raise HTTPException(503,"Ollama unavailable or invalid response. Start AI profile and download model.")
     with connect() as c:
         c.execute("UPDATE products SET ai_suggestion=%s WHERE id=%s AND caption=%s",(Jsonb(result),pid,row["caption"]))
