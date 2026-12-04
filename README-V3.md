@@ -75,3 +75,6 @@ Separate recognized measurement labels onto individual lines for AI input, with 
 
 ### V3.5.3 explicit caption facts
 Product names are merchant-defined; name and category are excluded from AI schema and scoring. Existing product names and categories are unchanged; legacy categories are not image-verified. Retest old v3 with `--previous-v3` or use `--fresh` for new products. Prior audit versions remain available. Scope is narrower; do not compare full v3 and facts-only v4 rates as model improvements. Experimental visual preview is read-only; see `python -m backend.vision_preview --help`.
+
+### V3.6 preview: color and artwork only
+The read-only visual preview (`visual-color-art-v2`) returns exactly `color`, `printed_graphic`, and `embroidered_graphic`. Each artwork field is present/not_visible/unknown; not_visible is limited to the selected image. No visual form, pattern, pockets, carpenter, wash or material classification. Merchant names, existing descriptions/material, legacy categories and caption facts are unchanged. Run `docker compose exec web python -m backend.vision_preview --limit 3` to retest. No automatic database writes or storefront filtering; human validation is still needed.
