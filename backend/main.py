@@ -35,7 +35,7 @@ async def lifespan(app):
     try:yield
     finally:stop.set()
 
-app=FastAPI(title="BENLY V3.5 caption audit",lifespan=lifespan)
+app=FastAPI(title="BENLY V3.5.1 caption audit",lifespan=lifespan)
 
 def admin(credentials:HTTPBasicCredentials=Depends(security)):
     expected=os.environ["ADMIN_PASSWORD"]

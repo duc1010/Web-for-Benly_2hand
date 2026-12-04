@@ -1,16 +1,43 @@
 import unittest
-from backend.ai import Extraction,compare
+from backend.ai import Extraction,compare,price_value,compact_caption
+
+def result(**kwargs):
+    fields=dict.fromkeys(Extraction.model_fields,None)
+    fields.update(name="BAGGY JEANS",category="Jeans",status="unknown")
+    fields.update(kwargs)
+    return Extraction.model_validate(fields)
+
 class AIAuditTests(unittest.TestCase):
     def test_raw_price_and_range(self):
-        caption="BAGGY JEANS\n❌SOLD❌\nEo: 84-90 | Dài: 104\nGiá: 280"
-        ai=Extraction.model_validate({"name":"BAGGY JEANS","category":"Jeans","price_text":"Giá: 280","size":None,"measurements":{"waist_unspecified_cm":"84-90","length_cm":104},"status":"sold","condition":None,"material":None})
-        result=compare(caption,ai)
-        self.assertEqual(result["ai"]["price"],280000)
-        self.assertTrue(result["agreement"])
-        self.assertTrue(result["review_required"])
-    def test_unquoted_price_is_rejected(self):
-        ai=Extraction.model_validate({"name":"Jeans","category":"Jeans","price_text":"Giá: 300","size":None,"measurements":{},"status":"available","condition":None,"material":None})
-        result=compare("Jeans\nGiá: 280",ai)
-        self.assertIsNone(result["ai"]["price"])
-        self.assertFalse(result["agreement"])
-        self.assertIn("inferred_status",[x["field"] for x in result["differences"]])
+        c="BAGGY JEANS\n❌SOLD❌\nEo: 84-90 | Dài: 104\n💸 Giá: 280"
+        r=compare(c,result(gia="280",eo="84-90",loai_eo="eo",dai="104",status="sold"))
+        self.assertEqual(r["ai"]["price"],280000)
+        self.assertTrue(r["agreement"])
+        self.assertTrue(r["review_required"])
+    def test_unquoted_price_rejected(self):
+        r=compare("BAGGY JEANS\nGiá: 280",result(gia="300",status="available"))
+        self.assertIsNone(r["ai"]["price"])
+        self.assertFalse(r["agreement"])
+        self.assertIn("inferred_status",[x["field"] for x in r["differences"]])
+    def test_other_examples(self):
+        for price,eo,dai,ong,dui,front,back in [(170,"76-84","102","25","30","32","36"),(155,"60-72","104","27","30","40","42")]:
+            c=f"🔥 BAGGY JEANS 🔥\n• Eo: {eo} | Dài: {dai} | Ống: {ong} | Đùi: {dui}\n• Cạp trước: {front} | Cạp sau: {back}\n💸 Giá: {price}"
+            r=compare(c,result(gia=str(price),eo=eo,loai_eo="eo",dai=dai,ong=ong,dui=dui,cap_truoc=front,cap_sau=back))
+            self.assertTrue(r["agreement"],r["differences"])
+            self.assertEqual(r["ai"]["price"],price*1000)
+    def test_false_sold_not_masked(self):
+        r=compare("BAGGY JEANS\nGiá: 170",result(gia="170",status="sold"))
+        self.assertFalse(r["agreement"])
+        self.assertEqual(r["ai"]["inferred_status"],"sold")
+        self.assertEqual(r["regex"]["inferred_status"],"unknown")
+    def test_price_not_any_number(self):
+        self.assertIsNone(price_value("104","Dài: 104\nGiá: 280"))
+        self.assertEqual(price_value("Giá: 280","💸 Giá: 280"),280000)
+        self.assertEqual(price_value("350k","Jeans\n350k"),350000)
+    def test_invalid_measurement_not_masked(self):
+        r=compare("BAGGY JEANS\nGiá: 170",result(gia="170",dai="900"))
+        self.assertFalse(r["agreement"])
+        self.assertIn("invalid_length_cm",r["validation_issues"])
+    def test_compact_preserves_stock(self):
+        c="❌SOLD❌\n💸 Giá: 280\n💳 Có thể thanh toán qua ví / trả sau MoMo"
+        self.assertEqual(compact_caption(c),"❌SOLD❌\n💸 Giá: 280")

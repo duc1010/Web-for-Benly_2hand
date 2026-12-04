@@ -9,14 +9,16 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--limit",type=int,default=10)
     p.add_argument("--save",action="store_true")
+    p.add_argument("--previous-v1",action="store_true",help="Retest only products with v1 audit or preserved v1 result")
     args=p.parse_args()
     if not 1<=args.limit<=100:p.error("limit must be 1..100")
     with connect() as c:
         rows=c.execute("SELECT id,caption,ai_suggestion FROM products WHERE source_type IN ('graph','export') AND caption<>'' ORDER BY posted_at DESC NULLS LAST,id").fetchall()
-    counts=Counter();done=0
+    counts=Counter();field_counts=Counter();done=0
     for row in rows:
         if done>=args.limit:break
         cached=row["ai_suggestion"] or {}
+        if args.previous_v1 and cached.get("version")!="caption-audit-v1" and not cached.get("previous_v1"):continue
         if cached.get("version")==VERSION and cached.get("model")==model_name() and cached.get("caption_hash")==fingerprint(row["caption"]):continue
         done+=1
         try:result=suggest(row["caption"])
@@ -26,10 +28,15 @@ def main():
             if counts["errors"]>=3:break
             continue
         counts["agreement" if result["agreement"] else "differences"]+=1
+        field_counts.update(x["field"] for x in result["differences"])
+        field_counts.update(result["validation_issues"])
+        if cached.get("version")=="caption-audit-v1":result["previous_v1"]=cached
+        elif cached.get("previous_v1"):result["previous_v1"]=cached["previous_v1"]
         if args.save:
             with connect() as c:c.execute("UPDATE products SET ai_suggestion=%s WHERE id=%s AND caption=%s",(Jsonb(result),row["id"],row["caption"]))
-        print(row["id"],"MATCH" if result["agreement"] else "REVIEW",[x["field"] for x in result["differences"]],flush=True)
+        print(row["id"],"MATCH" if result["agreement"] else "REVIEW",[x["field"] for x in result["differences"]],result["validation_issues"],flush=True)
     print("Mode:","SAVE suggestions" if args.save else "PREVIEW only","Model:",model_name(),"attempted:",done,"counts:",dict(counts))
+    print("Field disagreements:",dict(field_counts))
     print("Agreement is not accuracy. No price, measurements or stock changed.")
 
 if __name__=="__main__":main()

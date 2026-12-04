@@ -66,3 +66,6 @@ History runs also stop before the next post after approximately 3 GiB of growth 
 
 ## V3.5 caption audit (first stage)
 Set OLLAMA_MODEL=qwen3.5:2b-q4_K_M in .env and keep the existing local GPU Compose configuration. Caption audit uses structured JSON, think=false, context 2048, output cap 512. AI quotes the complete original price line; deterministic parser converts to VND. Differences are review signals, not proof of accuracy. Admin product AI button stores the comparison only; CLI `docker compose exec web python -m backend.audit_ai --limit 10` previews ten uncached captions; add --save to persist suggestions (never stock or product fields). No automatic AI in the sync scheduler. Vision and ground-truth evaluation are not implemented yet.
+
+### V3.5.1 caption audit v2
+Flat Vietnamese-key schema, two synthetic few-shot examples, one waist value/type, raw price token with source validation, known boilerplate reduction. Run `docker compose exec web python -m backend.audit_ai --limit 10 --previous-v1 --save` to retest the same prior v1 records, preserve old results, report raw disagreements. These are agreement tests, not independent AI accuracy. No automatic product or inventory writes. Vision remains unimplemented.
