@@ -9,7 +9,10 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--limit",type=int,default=10)
     p.add_argument("--save",action="store_true")
-    p.add_argument("--previous-v1",action="store_true",help="Retest only products with v1 audit or preserved v1 result")
+    group=p.add_mutually_exclusive_group()
+    group.add_argument("--previous-v1",action="store_true",help="Retest only products with v1 audit or preserved v1 result")
+    group.add_argument("--previous-v2",action="store_true",help="Retest prior v2 products with unchanged captions")
+    group.add_argument("--fresh",action="store_true",help="Use previously unaudited products only")
     args=p.parse_args()
     if not 1<=args.limit<=100:p.error("limit must be 1..100")
     with connect() as c:
@@ -18,6 +21,10 @@ def main():
     for row in rows:
         if done>=args.limit:break
         cached=row["ai_suggestion"] or {}
+        if args.fresh and cached:continue
+        if args.previous_v2:
+            previous=cached if cached.get("version")=="caption-audit-v2" else cached.get("previous_v2") or {}
+            if previous.get("caption_hash")!=fingerprint(row["caption"]):continue
         if args.previous_v1 and cached.get("version")!="caption-audit-v1" and not cached.get("previous_v1"):continue
         if cached.get("version")==VERSION and cached.get("model")==model_name() and cached.get("caption_hash")==fingerprint(row["caption"]):continue
         done+=1
@@ -30,6 +37,9 @@ def main():
         counts["agreement" if result["agreement"] else "differences"]+=1
         field_counts.update(x["field"] for x in result["differences"])
         field_counts.update(result["validation_issues"])
+        if cached.get("version")=="caption-audit-v2":
+            result["previous_v2"]={k:v for k,v in cached.items() if k!="previous_v1"}
+        elif cached.get("previous_v2"):result["previous_v2"]=cached["previous_v2"]
         if cached.get("version")=="caption-audit-v1":result["previous_v1"]=cached
         elif cached.get("previous_v1"):result["previous_v1"]=cached["previous_v1"]
         if args.save:

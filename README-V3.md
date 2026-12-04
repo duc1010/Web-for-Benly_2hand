@@ -69,3 +69,6 @@ Set OLLAMA_MODEL=qwen3.5:2b-q4_K_M in .env and keep the existing local GPU Compo
 
 ### V3.5.1 caption audit v2
 Flat Vietnamese-key schema, two synthetic few-shot examples, one waist value/type, raw price token with source validation, known boilerplate reduction. Run `docker compose exec web python -m backend.audit_ai --limit 10 --previous-v1 --save` to retest the same prior v1 records, preserve old results, report raw disagreements. These are agreement tests, not independent AI accuracy. No automatic product or inventory writes. Vision remains unimplemented.
+
+### V3.5.2 caption audit v3
+Separate recognized measurement labels onto individual lines for AI input, with original caption retained for validation. Add scalar-waist and Cargo Jeans examples and explicit category precedence. Retest unchanged previous v2 captions: `docker compose exec web python -m backend.audit_ai --limit 10 --previous-v2 --save`. Preserve both prior versions when available. For previously unaudited captions use `--fresh` (not with previous flags). No fallback overwrites model outputs to inflate agreement. Regression tests validate comparison, not live model accuracy. No stock or product facts are changed.

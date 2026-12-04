@@ -41,3 +41,22 @@ class AIAuditTests(unittest.TestCase):
     def test_compact_preserves_stock(self):
         c="❌SOLD❌\n💸 Giá: 280\n💳 Có thể thanh toán qua ví / trả sau MoMo"
         self.assertEqual(compact_caption(c),"❌SOLD❌\n💸 Giá: 280")
+
+    def test_scalar_waist_not_range(self):
+        caption="CARGO JEANS\nSOLD\nEo: 79 | Dài: 103\nGiá: 195"
+        good=compare(caption,result(name="CARGO JEANS",category="Cargo",gia="195",eo="79",loai_eo="eo",dai="103",status="sold"))
+        self.assertTrue(good["agreement"],good["differences"])
+        bad=compare(caption,result(name="CARGO JEANS",category="Jeans",gia="195",eo="79-103",loai_eo="eo",dai="103",status="sold"))
+        self.assertFalse(bad["agreement"])
+        self.assertEqual({d["field"] for d in bad["differences"]},{"category","waist_unspecified_cm"})
+    def test_waist_type_error_visible(self):
+        caption="BAGGY JEANS\nEo: 80\nGiá: 180"
+        r=compare(caption,result(gia="180",eo="80",loai_eo="ngang eo"))
+        self.assertFalse(r["agreement"])
+        self.assertEqual({d["field"] for d in r["differences"]},{"waist_unspecified_cm","waist_flat_cm"})
+    def test_measurement_preprocessing(self):
+        c="• Eo: 80 | Dài: 99 | Ống: 26\n• Cạp trước: 35 | Cạp sau: 37\n❌SOLD❌\n💸 Giá: 180"
+        self.assertEqual(compact_caption(c),"• Eo: 80\nDài: 99\nỐng: 26\n• Cạp trước: 35\nCạp sau: 37\n❌SOLD❌\n💸 Giá: 180")
+    def test_other_pipe_lines_unchanged(self):
+        c="Giá: 180 | Giá cũ: 250\nEo: 80 | chưa xác nhận"
+        self.assertEqual(compact_caption(c),c)
