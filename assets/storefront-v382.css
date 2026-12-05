@@ -1,10 +1,10 @@
 /* V3.8.2: original high-resolution assets, not screenshot thumbnails. */
 body.benly-v38{--fabric:url("design/optimized/denim-texture.webp");--canvas:url("design/optimized/cream-texture.webp");background:#f4ead9 var(--canvas) repeat 0 0/630px 630px;font-family:var(--ui-font)}
-.benly-v38 .topline,.benly-v38 .site-header,.benly-v38 .denim-panel,.benly-v38 .primary{background-color:#112b3d;background-image:linear-gradient(#0b203c18,#0b203c18),var(--fabric);background-size:auto,680px 680px;background-repeat:repeat;color:#fff1d6}
+.benly-v38 .topline,.benly-v38 .site-header,.benly-v38 .denim-panel,.benly-v38 .primary{background-color:#112b3d;background-image:linear-gradient(#0b203c18,#0b203c18),var(--fabric);background-size:auto,1086px auto;background-repeat:repeat;color:#fff1d6}
 .benly-v38 .topline{height:var(--topline-height);font-size:17px;font-weight:650;letter-spacing:.075em;border-bottom:1px dashed #bc945e}
 .benly-v38 .site-header{border-bottom:2px dashed #b28b59}
 .benly-v38 .sidebar{background:#f4ead9 var(--canvas) repeat 0 0/630px 630px;overflow-x:hidden;box-sizing:border-box;padding-bottom:160px}
-.benly-v38 .sidebar nav a.active{background:#14374b var(--fabric) repeat 0 0/460px 460px;border:1px dashed #bf9866}
+.benly-v38 .sidebar nav a.active{background:#14374b var(--fabric) repeat 0 0/700px auto;border:1px dashed #bf9866}
 .benly-v38 .side-pocket{display:block;position:absolute;bottom:0;left:0;width:100%;height:150px;background:transparent url("design/optimized/denim-pocket.webp") left bottom/contain no-repeat;clip-path:none;transform:none;border:0;box-shadow:none;opacity:1;pointer-events:none}
 .benly-v38 .editorial-banner.static-hero{display:block;position:relative;height:auto;min-height:0;aspect-ratio:3.14;max-height:420px;overflow:hidden;background:#3a352e;isolation:isolate}
 .benly-v38 .static-hero .hero-visual{position:absolute;inset:0;overflow:hidden}
@@ -27,3 +27,9 @@ body.benly-v38{--fabric:url("design/optimized/denim-texture.webp");--canvas:url(
 @media(max-height:820px){.benly-v38 .sidebar{padding-bottom:16px}.benly-v38 .side-pocket{display:none}}
 @media(max-width:820px){.benly-v38 .topline{font-size:14px}.benly-v38 .static-hero .banner-copy h1{font-size:clamp(27px,4.3vw,43px)}.benly-v38 .static-hero .banner-copy{padding:16px}.benly-v38 .fit-banner .banner-copy{padding:16px}}
 @media(max-width:520px){.benly-v38 .editorial-banner.static-hero,.benly-v38 .fit-banner.static-hero{display:flex;flex-direction:column;aspect-ratio:auto;height:auto;max-height:none;min-height:0}.benly-v38 .static-hero .hero-visual{position:relative;inset:auto;height:auto;aspect-ratio:3;min-height:0}.benly-v38 .static-hero .hero-visual img{object-fit:contain}.benly-v38 .static-hero .hero-visual:after{display:none}.benly-v38 .static-hero .banner-copy{position:relative;inset:auto;width:100%;padding:13px 16px 17px;text-shadow:none}.benly-v38 .static-hero .banner-copy h1{font-size:30px;margin:0 0 5px}.benly-v38 .fit-banner .hero-visual{aspect-ratio:2.28}.benly-v38 .static-hero .cream-button{font-size:13px;padding:8px 12px}.benly-v38 .side-pocket{display:none}}
+
+/* Explicit full-bleed width: aspect-ratio + max-height must not shrink the banner. */
+.benly-v38 .editorial-banner.static-hero{width:calc(100% + 48px)}
+.benly-v38 .shop-banner .hero-visual img{object-position:50% 75%}
+@media(min-width:1650px){.benly-v38 .editorial-banner.static-hero{width:calc(100% + 64px)}}
+@media(max-width:820px){.benly-v38 .editorial-banner.static-hero{width:calc(100% + 30px)}}
