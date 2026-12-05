@@ -87,3 +87,6 @@ Analyze up to three distinct local images sequentially. Color is the plurality o
 
 ### V3.7 storefront-first
 Remove decorative demo hero and old title-based category tabs from storefront; put brand story under About. Vietnamese retail interface, color swatches, graphic buttons, measurement filters (waist, length, opening, thigh), reset controls. Only previously approved products appear; no stock changes or automatic publication. Keep technical messages in admin, not customer pages. Existing product titles remain merchant-defined.
+
+### V3.8 storefront redesign
+Separate hash-routed home, shop, available, sold, fitting, about, policy and contact views with shared denim/cream sidebar and header. Home and banners use real public product images only; no demo products or invented prices. Filters: price, verified color, verified graphic and measurement ranges. Fitting room uses local browser image preview and selected available product for side-by-side comparison only; virtual try-on generation is not connected. No customer image upload or body-size inference. Existing order endpoint and admin remain intact. No inventory publication, database migration or AI model changes.
