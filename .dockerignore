@@ -11,3 +11,7 @@ benly-v2-assets
 
 *.dump
 benly-snapshot*.json
+
+assets/design/*_files
+assets/design/hero-home-reference.png
+assets/design/optimized

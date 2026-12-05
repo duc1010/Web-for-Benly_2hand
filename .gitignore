@@ -13,3 +13,7 @@ imports/
 
 *.dump
 benly-snapshot*.json
+
+# Local browser-save folder and generated design variants
+/assets/design/*_files/
+/assets/design/optimized/
