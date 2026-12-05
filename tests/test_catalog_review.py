@@ -1,0 +1,23 @@
+import tempfile
+import unittest
+from pathlib import Path
+from backend.catalog_review import local_images,review_reason
+
+class CatalogReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        (self.root/"a.jpg").write_bytes(b"image")
+        self.row={"status":"review","source_type":"graph","name":"CUSTOM","price":180000,"caption":"CUSTOM\nSOLD\nGiá: 180","inferred_status":"sold","media":[{"type":"image","url":"/media/a.jpg"}]}
+    def test_sold_ready(self):self.assertEqual(review_reason(self.row,self.root),"sold_ready")
+    def test_unknown_never_available(self):self.assertEqual(review_reason({**self.row,"caption":"CUSTOM\nGiá: 180","inferred_status":"unknown"},self.root),"confirm_stock")
+    def test_conflict(self):self.assertEqual(review_reason({**self.row,"inferred_status":"unknown"},self.root),"stock_conflict")
+    def test_protected(self):
+        for s in ("available","reserved","hidden","sold"):self.assertEqual(review_reason({**self.row,"status":s},self.root),"protected")
+        self.assertEqual(review_reason({**self.row,"source_type":"manual"},self.root),"protected")
+    def test_missing_image(self):self.assertEqual(review_reason({**self.row,"media":[]},self.root),"missing_image")
+    def test_missing_price(self):self.assertEqual(review_reason({**self.row,"price":None},self.root),"missing_name_price")
+    def test_local_only_and_dedup(self):
+        media=self.row["media"]*2+[{"type":"image","url":"/media/../x.jpg"},{"type":"image","url":"https://example.com/a.jpg"}]
+        self.assertEqual(local_images({"media":media},self.root),["/media/a.jpg"])

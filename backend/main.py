@@ -15,6 +15,7 @@ from backend.db import connect,init_db
 from backend.ai import suggest,preserve_history
 from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts
 from backend.parser import extract
+from backend.catalog_review import catalog_report, local_images
 from backend.instagram import router as instagram_router, scheduler, recover_interrupted
 from backend.admin_v31 import router as admin_v31, ai_enabled as admin_v31_ai_enabled
 
@@ -36,7 +37,7 @@ async def lifespan(app):
     try:yield
     finally:stop.set()
 
-app=FastAPI(title="BENLY V3.5.3 facts audit",lifespan=lifespan)
+app=FastAPI(title="BENLY V3.9 catalog",lifespan=lifespan)
 
 def admin(credentials:HTTPBasicCredentials=Depends(security)):
     expected=os.environ["ADMIN_PASSWORD"]
@@ -76,7 +77,7 @@ def health():
     return {"status":"ok","database":"connected","source":"benly_2hand"}
 
 def public_product(p):
-    images=[m["url"] for m in p["media"] if m.get("type")=="image"]
+    images=local_images(p,MEDIA)
     return {"id":p["id"],"name":p["name"],"category":p["category"],"price":p["price"],
             "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],
             "image":images[0] if images else "", "images":images,"media":p["media"],
@@ -87,10 +88,10 @@ def public_product(p):
 def products():
     with connect() as c:
         rows=c.execute("SELECT * FROM products WHERE status IN ('available','sold') ORDER BY posted_at DESC NULLS LAST,id").fetchall()
-    return [public_product(p) for p in rows]
+    return [item for p in rows if (item:=public_product(p))["images"]]
 
 @app.get("/api/admin/products",dependencies=[Depends(admin)])
-def review(status:Literal["all","review","available","sold","reserved","hidden"]="review",limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),q:str=Query("",max_length=200),category:str=Query("",max_length=50),size:str=Query("",max_length=80),min_price:int|None=Query(None,ge=0),max_price:int|None=Query(None,ge=0)):
+def review(status:Literal["all","review","available","sold","reserved","hidden"]="review",limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),q:str=Query("",max_length=200),category:str=Query("",max_length=50),size:str=Query("",max_length=80),min_price:int|None=Query(None,ge=0),max_price:int|None=Query(None,ge=0),color:str=Query("",max_length=20),graphic:str=Query("",max_length=20)):
     clauses=[];params=[]
     if status!="all":clauses.append("status=%s");params.append(status)
     if q:
@@ -102,9 +103,24 @@ def review(status:Literal["all","review","available","sold","reserved","hidden"]
     where=" WHERE "+" AND ".join(clauses) if clauses else ""
     args=tuple(params)
     with connect() as c:
-        total=c.execute("SELECT count(*) AS n FROM products"+where,args).fetchone()["n"]
-        rows=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id LIMIT %s OFFSET %s",args+(limit,offset)).fetchall()
+        if color or graphic:
+            candidates=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id",args).fetchall()
+            filtered=[]
+            for row in candidates:
+                v=verified_facts(row)
+                if (not color or v["color"]==color) and (not graphic or v["graphic"]==graphic):filtered.append(row)
+            total=len(filtered);rows=filtered[offset:offset+limit]
+        else:
+            total=c.execute("SELECT count(*) AS n FROM products"+where,args).fetchone()["n"]
+            rows=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id LIMIT %s OFFSET %s",args+(limit,offset)).fetchall()
     return {"total":total,"items":[{**r,"vision_media_hash":media_hash(r["media"]),"vision_current":verified_facts(r)} for r in rows]}
+
+class CatalogReviewIn(BaseModel):
+    apply_sold:bool=False
+
+@app.post("/api/admin/catalog-review",dependencies=[Depends(admin)])
+def check_catalog(p:CatalogReviewIn):
+    return catalog_report(p.apply_sold)
 
 @app.patch("/api/admin/products/{pid}",dependencies=[Depends(admin)])
 def update_product(pid:str,p:ProductUpdate):
@@ -112,8 +128,10 @@ def update_product(pid:str,p:ProductUpdate):
         old=c.execute("SELECT * FROM products WHERE id=%s FOR UPDATE",(pid,)).fetchone()
         if not old:raise HTTPException(404,"Product not found")
         if old["status"]=="reserved":raise HTTPException(409,"Resolve pending order first")
-        if p.status=="available" and (not p.price or not p.name.strip() or not any(m.get("type")=="image" for m in old["media"])):
+        if p.status=="available" and (not p.price or not p.name.strip() or not local_images(old,MEDIA)):
             raise HTTPException(422,"Available products need confirmed price, name and an image")
+        if p.status=="available" and (old["status"]=="sold" or old["inferred_status"]=="sold" or extract(old["caption"])["inferred_status"]=="sold"):
+            raise HTTPException(422,"Caption or inventory says SOLD; do not reopen automatically")
         if p.status=="sold" and (not p.price or not p.name.strip()):raise HTTPException(422,"Sold archive requires a name and price; use hidden if unknown")
         c.execute("""UPDATE products SET name=%s,category=%s,price=%s,size=%s,measurements=%s,condition=%s,material=%s,status=%s,updated_at=now() WHERE id=%s""",
             (p.name.strip(),p.category,p.price,p.size,Jsonb(p.measurements),p.condition,p.material,p.status,pid))

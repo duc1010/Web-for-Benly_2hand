@@ -12,3 +12,5 @@ class StockTests(unittest.TestCase):
     def test_missing(self):self.assertEqual(classify({**self.p,"measurements":{}},True,self.now),"review")
     def test_reserved(self):self.assertEqual(classify({**self.p,"status":"reserved","inferred_status":"sold"},True,self.now),"reserved")
     def test_ambiguous(self):self.assertEqual(classify({**self.p,"caption":"SOLD? Còn hàng?"},True,self.now),"review")
+
+    def test_category_not_required(self):self.assertEqual(classify({**self.p,"category":""},True,self.now),"available")

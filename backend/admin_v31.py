@@ -15,6 +15,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 from backend.db import connect
+from backend.catalog_review import local_images
 from backend.instagram import enabled as sync_enabled
 
 router=APIRouter(prefix="/api/admin")
@@ -112,7 +113,7 @@ def bulk(p:Bulk):
             if r["status"]=="reserved":reason="pending order"
             elif p.status in {"available","sold"} and (not r["name"].strip() or not r["price"]):reason="missing name or price"
             elif p.status=="available" and (r["status"]=="sold" or r["inferred_status"]=="sold"):reason="SOLD conflict; review individually"
-            elif p.status=="available" and not any(m.get("type")=="image" for m in r["media"]):reason="missing image"
+            elif p.status=="available" and not local_images(r,MEDIA):reason="missing image"
             if reason:skipped.append({"id":r["id"],"reason":reason})
             else:changed.append(r["id"])
         if changed:c.execute("UPDATE products SET status=%s,updated_at=now() WHERE id=ANY(%s)",(p.status,changed))

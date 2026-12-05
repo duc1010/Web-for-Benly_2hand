@@ -15,7 +15,7 @@ def classify(p,allow_available=False,now=None):
     posted=p.get("posted_at")
     if not posted or not posted.tzinfo or not now-timedelta(days=30)<=posted<=now:return "review"
     m=p.get("measurements") or {}
-    if not p.get("category") or not m.get("length_cm") or not m.get("leg_opening_cm") or not m.get("thigh_cm"):return "review"
+    if not m.get("length_cm") or not m.get("leg_opening_cm") or not m.get("thigh_cm"):return "review"
     if not any(m.get(k) for k in ("waist_flat_cm","waist_circumference_cm","waist_unspecified_cm")):return "review"
     if not any(x.get("type")=="image" for x in p.get("media",[])):return "review"
     return "available"
