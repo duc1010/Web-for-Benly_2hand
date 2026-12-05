@@ -90,3 +90,6 @@ Remove decorative demo hero and old title-based category tabs from storefront; p
 
 ### V3.8 storefront redesign
 Separate hash-routed home, shop, available, sold, fitting, about, policy and contact views with shared denim/cream sidebar and header. Home and banners use real public product images only; no demo products or invented prices. Filters: price, verified color, verified graphic and measurement ranges. Fitting room uses local browser image preview and selected available product for side-by-side comparison only; virtual try-on generation is not connected. No customer image upload or body-size inference. Existing order endpoint and admin remain intact. No inventory publication, database migration or AI model changes.
+
+### V3.8.1 storefront visual correction
+Home and shop hero images are now fixed local WebP files, cropped from the user-provided design references. They are editorial illustration, not product inventory, and remain visible with an empty catalog. No embedded reference text or demo prices. Vietnamese text normalized to NFC; system font stacks support Vietnamese; larger slogan, sticky header, and clipped sidebar decoration. No database, model, or inventory changes. Review illustration image usage rights before public commercial deployment.
