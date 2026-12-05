@@ -11,8 +11,8 @@ def prepare(root):
     def save(im, name, max_size, quality=88):
         im.thumbnail(max_size, Image.Resampling.LANCZOS)
         im.save(out / (name + '.webp'), 'WEBP', quality=quality, method=6)
-    im = source('hero-home')
-    save(im.crop((0, round(im.height*.045), im.width, im.height)), 'hero-home', (2400, 900), 91)
+    # Keep the full image: the yellow cap extends above the denim seam.
+    save(source('hero-home'), 'hero-home', (2400, 900), 91)
     save(source('hero-shop'), 'hero-shop', (2400, 900), 91)
     im = source('hero-fitting')
     save(im.crop((round(im.width*.36), round(im.height*.16), im.width, im.height)), 'hero-fitting', (1600, 900), 91)
