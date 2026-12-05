@@ -8,9 +8,13 @@ class StockTests(unittest.TestCase):
     def test_default(self):self.assertEqual(classify(self.p,now=self.now),"review")
     def test_sold(self):self.assertEqual(classify({**self.p,"inferred_status":"sold"}),"sold")
     def test_opt_in(self):self.assertEqual(classify(self.p,True,self.now),"available")
-    def test_old(self):self.assertEqual(classify({**self.p,"posted_at":self.now-timedelta(days=31)},True,self.now),"review")
+    def test_old(self):self.assertEqual(classify({**self.p,"posted_at":self.now-timedelta(days=31)},True,self.now),"available")
     def test_missing(self):self.assertEqual(classify({**self.p,"measurements":{}},True,self.now),"review")
     def test_reserved(self):self.assertEqual(classify({**self.p,"status":"reserved","inferred_status":"sold"},True,self.now),"reserved")
     def test_ambiguous(self):self.assertEqual(classify({**self.p,"caption":"SOLD? Còn hàng?"},True,self.now),"review")
 
     def test_category_not_required(self):self.assertEqual(classify({**self.p,"category":""},True,self.now),"available")
+
+    def test_conflicting_available_marker(self):self.assertEqual(classify({**self.p,"inferred_status":"available","caption":"SOLD?\nCòn hàng"},True,self.now),"review")
+    def test_empty_caption(self):self.assertEqual(classify({**self.p,"caption":""},True,self.now),"review")
+    def test_sold_never_reopens(self):self.assertEqual(classify({**self.p,"status":"sold"},True,self.now),"sold")

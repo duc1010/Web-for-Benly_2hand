@@ -21,3 +21,8 @@ class CatalogReviewTests(unittest.TestCase):
     def test_local_only_and_dedup(self):
         media=self.row["media"]*2+[{"type":"image","url":"/media/../x.jpg"},{"type":"image","url":"https://example.com/a.jpg"}]
         self.assertEqual(local_images({"media":media},self.root),["/media/a.jpg"])
+
+    def test_available_ready(self):
+        row={**self.row,"caption":"CUSTOM\nGiá: 180","inferred_status":"unknown","measurements":{"waist_unspecified_cm":"80–90","length_cm":104,"leg_opening_cm":30,"thigh_cm":34}}
+        self.assertEqual(review_reason(row,self.root),"available_ready")
+        self.assertEqual(review_reason({**row,"caption":"SOLD?\nGiá: 180"},self.root),"stock_conflict")

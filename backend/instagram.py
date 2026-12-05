@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 from backend.db import connect
 from backend.parser import extract
 from backend.stock_policy import classify
+from backend.catalog_review import local_images
 
 ACCOUNT="benly_2hand"
 MEDIA=Path(os.getenv("MEDIA_ROOT","/data/media"))
@@ -216,6 +217,12 @@ def upsert(c,post,media,missing,allow_available=False):
         update_review=existing["status"]=="review"
         # Never overwrite previously verified price/size merely because a caption changed.
         merged=media if media and not missing else existing["media"] or media
+        # Apply policy to incoming graph posts, not protected inventory.
+        if existing["status"]=="review" and existing["source_type"] in ("graph","export"):
+            candidate={**existing,**(parsed if changed else {}),"caption":caption,"inferred_status":parsed["inferred_status"],"media":merged}
+            if local_images(candidate,MEDIA) and not missing:
+                # Existing review facts may include manual corrections; preserve them.
+                status=classify(candidate,allow_available)
         c.execute("""UPDATE products SET caption=%s,media=%s,source_url=%s,inferred_status=%s,status=%s,
             name=%s,category=%s,price=%s,size=%s,measurements=%s,condition=%s,updated_at=now() WHERE id=%s""",
             (caption,Jsonb(merged),url,parsed["inferred_status"],status,
@@ -233,7 +240,8 @@ def upsert(c,post,media,missing,allow_available=False):
         VALUES (%s,'benly_2hand','graph',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (pid,mid,caption,posted,parsed["name"],parsed["category"],parsed["price"],parsed["size"],Jsonb(parsed["measurements"]),parsed["condition"],Jsonb(media),url,parsed["inferred_status"]))
     c.execute("INSERT INTO ig_links(graph_id,product_id,media_signature) VALUES (%s,%s,%s)",(mid,pid,signature))
-    status=classify({**parsed,"caption":caption,"posted_at":posted,"media":media},allow_available and not missing)
+    candidate={**parsed,"caption":caption,"posted_at":posted,"media":media}
+    status=classify(candidate,allow_available and not missing) if local_images(candidate,MEDIA) else "review"
     c.execute("UPDATE products SET material=%s,status=%s WHERE id=%s",(parsed["material"],status,pid))
     return "new",status=="sold",False
 
@@ -247,7 +255,7 @@ def sync(mode):
                 with connect() as c:c.execute("UPDATE ig_sync_runs SET report=%s WHERE id=%s",(Jsonb(report),run))
             ident=identity();days=None if mode=="history" else 30
             posts,complete=collect(ident["id"],days,progress)
-            allow_available=auto_publish() and mode!="history"
+            allow_available=auto_publish()
             report={"new":0,"updated":0,"seen":0,"auto_sold":0,"reserved_conflict":0,"media_missing":0,"scanned":len(posts),"window_days":days,"complete_window":complete,"phase":"media","processed":0}
             progress(report)
             baseline_used=shutil.disk_usage(MEDIA).used
@@ -339,7 +347,7 @@ def classify_existing(p:ClassifyRequest):
         query="SELECT * FROM products WHERE status='review' AND source_type IN ('graph','export') ORDER BY id"
         if p.apply:query+=" FOR UPDATE"
         for row in c.execute(query).fetchall():
-            result=classify(row,allowed and row["source_type"]=="graph")
+            result=classify(row,allowed) if local_images(row,MEDIA) else "review"
             counts[result]+=1
             if p.apply and result!="review":
                 c.execute("UPDATE products SET status=%s,updated_at=now() WHERE id=%s",(result,row["id"]))

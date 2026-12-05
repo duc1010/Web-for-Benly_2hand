@@ -117,10 +117,11 @@ def review(status:Literal["all","review","available","sold","reserved","hidden"]
 
 class CatalogReviewIn(BaseModel):
     apply_sold:bool=False
+    apply_available:bool=False
 
 @app.post("/api/admin/catalog-review",dependencies=[Depends(admin)])
 def check_catalog(p:CatalogReviewIn):
-    return catalog_report(p.apply_sold)
+    return catalog_report(p.apply_sold,p.apply_available)
 
 @app.patch("/api/admin/products/{pid}",dependencies=[Depends(admin)])
 def update_product(pid:str,p:ProductUpdate):
