@@ -31,3 +31,9 @@ body.benly-v38{--ui-font:"Segoe UI",Arial,"Noto Sans",sans-serif;--heading-font:
 @media(max-height:790px){.benly-v38 .side-pocket{display:none}}
 @media(max-width:820px){body.benly-v38{--topline-height:32px;--header-height:60px}.benly-v38 .topline{font-size:13px;letter-spacing:.05em}.benly-v38 .wordmark strong{font-size:29px}.benly-v38 .sidebar{top:calc(var(--topline-height) + var(--header-height))}.benly-v38 .editorial-banner.static-hero{height:218px}.benly-v38 .static-hero .banner-copy{padding:18px 16px 18px 12px}.benly-v38 .static-hero .banner-copy h1{font-size:clamp(28px,4.5vw,40px)}.benly-v38 .static-hero .banner-copy p{font-size:13px}}
 @media(max-width:520px){.benly-v38 .editorial-banner.static-hero{height:auto;grid-template-columns:1fr}.benly-v38 .static-hero .hero-visual{height:166px}.benly-v38 .static-hero .hero-visual:after{background:linear-gradient(180deg,transparent 75%,#39372e 100%)}.benly-v38 .static-hero .banner-copy{padding:14px 16px 20px}.benly-v38 .static-hero .banner-copy h1{font-size:32px;margin:0 0 6px}.benly-v38 .static-hero .cream-button{font-size:13px;padding:8px 12px}.benly-v38 .sidebar nav a{font-size:14px}.benly-v38 .fit-banner .banner-copy{padding:18px 16px}.benly-v38 .shop-search-row .sort-label{font-size:13px}}
+
+/* Full-size reference crops with WebP fallback. */
+.benly-v38 .static-hero .hero-visual picture{display:block;width:100%;height:100%}
+.benly-v38 .static-hero .hero-visual:after{background:linear-gradient(90deg,transparent 87%,#39372e 100%)}
+.benly-v38 .site-header,.benly-v38 .denim-panel{color:#f7ead2}
+@media(max-width:520px){.benly-v38 .static-hero .hero-visual:after{background:linear-gradient(180deg,transparent 85%,#39372e 100%)}}

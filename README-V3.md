@@ -93,3 +93,5 @@ Separate hash-routed home, shop, available, sold, fitting, about, policy and con
 
 ### V3.8.1 storefront visual correction
 Home and shop hero images are now fixed local WebP files, cropped from the user-provided design references. They are editorial illustration, not product inventory, and remain visible with an empty catalog. No embedded reference text or demo prices. Vietnamese text normalized to NFC; system font stacks support Vietnamese; larger slogan, sticky header, and clipped sidebar decoration. No database, model, or inventory changes. Review illustration image usage rights before public commercial deployment.
+
+V3.8.1 visual follow-up: use full-size AVIF crops (635×266 and 865×248), with WebP fallback; retained source crop aspect ratios and no embedded lettering. Verify asset hashes, HTML references, JavaScript syntax and responsive layout in an isolated browser fixture. Full Docker/browser integration still requires local smoke testing.
