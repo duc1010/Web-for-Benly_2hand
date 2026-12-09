@@ -107,3 +107,6 @@ BENLY confirms no SOLD means available. Run `python -m backend.catalog_review` f
 
 ### V3.9.2 legacy captions
 Parser recognizes decorated SOLD suffix on title, labelled Zá shorthand and Eo chun ranges. Catalog preview re-parses stored review captions without writes; publishing writes only missing price/name/measurements and explicit SOLD evidence for eligible rows, never overwrites existing facts or protected stock. Ambiguous captions and missing garment measurements remain in review. No media downloads or AI inference required.
+
+### V3.9.3 legacy archive and hold markers
+Explicit decorated SOLD in the first two nonempty heading lines supports suffix annotations, SSOLD, and SOLD Threads. For a SOLD item with explicit blank price field and a recorded length, preserve null price; the storefront says Không lưu giá. Pending, deposited and temporarily unavailable captions stay out of sale; existing reserved/hidden/sold states are protected. Pants with known waist, length and opening may be available without thigh measurement. No fabricated values. Non-product/upper-body entries still require merchant review. Public sold titles strip status and trailing annotations. No schema changes.

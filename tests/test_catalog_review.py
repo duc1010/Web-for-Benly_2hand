@@ -41,3 +41,12 @@ class CatalogReviewTests(unittest.TestCase):
         self.assertEqual(result["name"],"CUSTOM")
         self.assertNotIn("waist_unspecified_cm",result["measurements"])
         self.assertEqual(reparsed_candidate({**row,"status":"hidden"}),{**row,"status":"hidden"})
+
+    def test_sold_blank_price_archive(self):
+        r={**self.row,"caption":"Jeans ❌SOLD❌\nEo: 80 | Dài: 100 | Ống: 28\n• Zá:","price":None,"inferred_status":"unknown"}
+        candidate=reparsed_candidate(r)
+        self.assertIsNone(candidate["price"])
+        self.assertEqual(review_reason(candidate,self.root),"sold_ready")
+    def test_pending_not_for_sale(self):
+        r={**self.row,"caption":"Jeans ❌PENDING❌\n• Zá: 160\nEo: 80 | Dài: 100 | Ống: 28","inferred_status":"unknown"}
+        self.assertEqual(review_reason(reparsed_candidate(r),self.root),"hold_marker")

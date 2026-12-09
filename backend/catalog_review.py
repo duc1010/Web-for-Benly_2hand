@@ -4,7 +4,7 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
-from backend.parser import extract, folded
+from backend.parser import extract, folded, held_caption, archive_without_price
 from backend.stock_policy import classify
 
 def local_images(row, root):
@@ -21,11 +21,16 @@ def local_images(row, root):
 
 def review_reason(row, root):
     if row["status"]!="review" or row["source_type"] not in ("graph","export"):return "protected"
-    if not str(row.get("name") or "").strip() or not isinstance(row.get("price"),int) or row["price"]<=0:return "missing_name_price"
-    if not local_images(row,root):return "missing_image"
+    if held_caption(row.get("caption")):return "hold_marker"
+    if not str(row.get("name") or "").strip():return "missing_name_price"
+    valid_price=isinstance(row.get("price"),int) and row["price"]>0
     evidence=extract(row.get("caption") or "")["inferred_status"]
-    if evidence=="sold" and row.get("inferred_status")=="sold":return "sold_ready"
+    if evidence=="sold" and row.get("inferred_status")=="sold":
+        if not valid_price and not archive_without_price(row):return "missing_name_price"
+        return "sold_ready" if local_images(row,root) else "missing_image"
     if evidence=="sold" or row.get("inferred_status")=="sold":return "stock_conflict"
+    if not valid_price:return "missing_name_price"
+    if not local_images(row,root):return "missing_image"
     if any(x in folded(row.get("caption") or "") for x in ("sold","da ban","het hang")):return "stock_conflict"
     if classify(row,True)=="available":return "available_ready"
     return "confirm_stock"

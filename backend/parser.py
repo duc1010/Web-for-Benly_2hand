@@ -5,6 +5,30 @@ import unicodedata
 def folded(text):
     return "".join(c for c in unicodedata.normalize("NFD",text.lower().replace("đ","d")) if not unicodedata.combining(c))
 
+# Decorated legacy stock markers are meaningful in the product heading only.
+_SOLD_MARKER = r"[❌✖×🚫]+\s*(?:s+old(?:\s+(?:out|threads))?|da ban|het hang)\s*[❌✖×🚫]+"
+_HOLD_MARKER = r"[❌✖×🚫]+\s*(?:pending(?:\s+l)?|peding|tam het|da coc)\s*[❌✖×🚫]+"
+
+def stock_head(caption):
+    lines=[line.strip() for line in folded(caption or "").splitlines() if line.strip()]
+    return "\n".join(lines[:2])
+
+def held_caption(caption):
+    s=folded(caption or "")
+    return bool(re.search(_HOLD_MARKER,stock_head(caption)) or re.search(r"(?m)^[ \t❌✖×🚫]*(?:pending|peding|tam het|da coc)[ \t❌✖×🚫!.]*$",s))
+
+def archive_without_price(p):
+    # Do not invent a price or publish arbitrary announcements with a SOLD word.
+    return p.get("price") is None and bool(p.get("measurements",{}).get("length_cm")) and bool(re.search(r"(?m)^[^\w\n]*(?:gia|za|price)[ \t]*[:=][ \t]*$",folded(p.get("caption") or "")))
+
+def sold_heading_name(name):
+    # Remove status and trailing buyer annotations from the public title.
+    m=re.search(_SOLD_MARKER,folded(name or ""))
+    if not m:return name
+    # Use raw-text match for correct offsets even with decomposed Unicode.
+    raw=re.search(r"[❌✖×🚫]+\s*(?:s+[oóòôốồổỗộơớờởỡợọỏõ]ld(?:\s+(?:out|threads))?|đã bán|hết hàng)\s*[❌✖×🚫]+",name,flags=re.I)
+    return name[:raw.start()].strip() if raw and name[:raw.start()].strip() else name
+
 def extract(caption):
     raw = caption or ""
     s = folded(raw)
@@ -51,17 +75,18 @@ def extract(caption):
     sold = bool(re.search(r"(?:^|\n)\s*[❌✖×🚫 ]*(?:sold(?:\s*out)?|da ban|het hang)\s*[❌✖×🚫 !.]*\s*(?:\n|$)",s))
     # Old captions attach the decorated SOLD marker directly to the product title.
     # Match the marker at the end of the first non-empty line, not arbitrary prose.
-    title_line = next((line.strip() for line in s.splitlines() if line.strip()), "")
-    sold = sold or bool(re.search(r"[❌✖×🚫]+\s*(?:sold(?:\s*out)?|da ban|het hang)\s*[❌✖×🚫]+\s*$",title_line))
+    heading=stock_head(raw)
+    sold = sold or bool(re.search(_SOLD_MARKER,heading))
+    held=held_caption(raw)
     available = bool(re.search(r"(?:^|\n)\s*(?:con hang|available)\s*[✅ !.]*\s*(?:\n|$)",s))
-    status = "unknown" if sold==available else ("sold" if sold else "available")
+    status = "unknown" if held or sold==available else ("sold" if sold else "available")
     category = next((name for name,pat in [("Shorts",r"\b(?:shorts|quan short|quan ngan)\b"),("Cargo",r"\b(?:cargo|tui hop)\b"),("Workwear",r"\bworkwear\b"),("Jeans",r"\b(?:jeans?|denim|quan bo)\b")] if re.search(pat,s)),"")
     first = next((line.strip()[:160] for line in raw.splitlines() if line.strip()),"")
     if first.strip("🔥 ✨💥"):
         first=first.strip("🔥 ✨💥").strip()
     if status=="sold":
         # Strip only the explicit decorated status suffix, not the chosen product name.
-        first=re.sub(r"\s*[❌✖×🚫]+\s*(?:sold(?:\s*out)?|đã bán|hết hàng)\s*[❌✖×🚫]+\s*$","",first,flags=re.I).strip()
+        first=sold_heading_name(first)
     return {"name":first,"category":category,"price":next(iter(prices)) if len(prices)==1 else None,
             "size":size.group(1).upper() if size else "", "measurements":measurements,
             "condition":condition.group(1) if condition else condition_text, "material":material, "inferred_status":status}

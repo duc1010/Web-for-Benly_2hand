@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
 from backend.ai import suggest,preserve_history
 from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts
-from backend.parser import extract
+from backend.parser import extract, sold_heading_name
 from backend.catalog_review import catalog_report, local_images
 from backend.instagram import router as instagram_router, scheduler, recover_interrupted
 from backend.admin_v31 import router as admin_v31, ai_enabled as admin_v31_ai_enabled
@@ -78,11 +78,15 @@ def health():
 
 def public_product(p):
     images=local_images(p,MEDIA)
-    return {"id":p["id"],"name":p["name"],"category":p["category"],"price":p["price"],
+    name=sold_heading_name(p["name"]) if p["status"]=="sold" else p["name"]
+    caption=p["caption"]
+    if p["status"]=="sold":
+        caption="\n".join(sold_heading_name(line) if i<2 else line for i,line in enumerate(caption.splitlines()))
+    return {"id":p["id"],"name":name,"category":p["category"],"price":p["price"],
             "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],
             "image":images[0] if images else "", "images":images,"media":p["media"],
             "measurements":p["measurements"],"condition":p["condition"],"material":p["material"],
-            "caption":p["caption"],**verified_facts(p),"note":"Số đo được giữ theo cách ghi của shop."}
+            "caption":caption,**verified_facts(p),"note":"Số đo được giữ theo cách ghi của shop."}
 
 @app.get("/api/products")
 def products():

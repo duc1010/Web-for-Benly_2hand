@@ -18,3 +18,9 @@ class StockTests(unittest.TestCase):
     def test_conflicting_available_marker(self):self.assertEqual(classify({**self.p,"inferred_status":"available","caption":"SOLD?\nCòn hàng"},True,self.now),"review")
     def test_empty_caption(self):self.assertEqual(classify({**self.p,"caption":""},True,self.now),"review")
     def test_sold_never_reopens(self):self.assertEqual(classify({**self.p,"status":"sold"},True,self.now),"sold")
+
+    def test_missing_optional_thigh(self):
+        m={k:v for k,v in self.p["measurements"].items() if k!="thigh_cm"}
+        self.assertEqual(classify({**self.p,"measurements":m},True,self.now),"available")
+    def test_pending_never_available(self):
+        self.assertEqual(classify({**self.p,"caption":"Jeans ❌PENDING❌\nGiá: 280"},True,self.now),"review")

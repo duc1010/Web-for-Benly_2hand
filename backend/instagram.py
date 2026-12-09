@@ -16,7 +16,7 @@ from fastapi import APIRouter,HTTPException
 from pydantic import BaseModel
 from psycopg.types.json import Jsonb
 from backend.db import connect
-from backend.parser import extract
+from backend.parser import extract, held_caption
 from backend.stock_policy import classify
 from backend.catalog_review import local_images
 
@@ -214,6 +214,7 @@ def upsert(c,post,media,missing,allow_available=False):
         c.execute("INSERT INTO ig_links(graph_id,product_id) VALUES (%s,%s) ON CONFLICT(graph_id) DO NOTHING",(mid,pid))
         changed=existing["caption"]!=caption
         status=next_status(existing["status"],parsed,changed)
+        if existing["status"]=="available" and held_caption(caption):status="review"
         update_review=existing["status"]=="review"
         # Never overwrite previously verified price/size merely because a caption changed.
         merged=media if media and not missing else existing["media"] or media

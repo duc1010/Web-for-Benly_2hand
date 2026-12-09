@@ -57,4 +57,17 @@ class ParserTests(unittest.TestCase):
     def test_legacy_multiple_prices(self):
         self.assertIsNone(extract("Jeans\n• Zá: 220\nGiá: 170")["price"])
 
+    def test_legacy_marker_variants(self):
+        for marker in ("❌SOLD❌sale","❌SOLD❌112","❌SSOLD❌","❌SOLD Threads❌","❌SÓLD❌"):
+            p=extract("Jeans "+marker+"\nEo: 80 | Dài: 100 | Ống: 28\n• Zá: 160")
+            self.assertEqual(p["inferred_status"],"sold",marker)
+            self.assertEqual(p["price"],160000)
+            self.assertEqual(p["name"],"Jeans")
+        self.assertEqual(extract("Jeans\nButton Fly ❌SOLD❌\n• Zá: 100")["inferred_status"],"sold")
+    def test_hold_marker(self):
+        from backend.parser import held_caption
+        for marker in ("❌PENDING❌","❌Peding❌","❌tạm hết❌","❌đã cọc❌","❌PENDING L❌"):
+            self.assertTrue(held_caption("Jeans "+marker+"\n• Zá: 160"))
+            self.assertEqual(extract("Jeans "+marker)["inferred_status"],"unknown")
+
 if __name__=="__main__":unittest.main()
