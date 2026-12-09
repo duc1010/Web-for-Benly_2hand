@@ -23,4 +23,4 @@ class StockTests(unittest.TestCase):
         m={k:v for k,v in self.p["measurements"].items() if k!="thigh_cm"}
         self.assertEqual(classify({**self.p,"measurements":m},True,self.now),"available")
     def test_pending_never_available(self):
-        self.assertEqual(classify({**self.p,"caption":"Jeans ❌PENDING❌\nGiá: 280"},True,self.now),"review")
+        self.assertEqual(classify({**self.p,"caption":"Jeans ❌PENDING❌\nGiá: 280"},True,self.now),"sold")

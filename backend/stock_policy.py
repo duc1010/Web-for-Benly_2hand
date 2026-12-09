@@ -4,7 +4,7 @@ from backend.parser import folded, held_caption, archive_without_price
 def classify(p,allow_available=False,now=None):
     if p.get("status","review")!="review":return p["status"]
     if not str(p.get("name") or "").strip():return "review"
-    if held_caption(p.get("caption")):return "review"
+    if held_caption(p.get("caption")):return "sold" if p.get("price") or archive_without_price(p) else "review"
     inferred=p.get("inferred_status")
     if inferred=="sold" and (p.get("price") or archive_without_price(p)):return "sold"
     if not p.get("price"):return "review"

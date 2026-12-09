@@ -20,8 +20,9 @@ def local_images(row, root):
     return result
 
 def review_reason(row, root):
-    if row["status"]!="review" or row["source_type"] not in ("graph","export"):return "protected"
-    if held_caption(row.get("caption")):return "hold_marker"
+    if row["source_type"] not in ("graph","export"):return "protected"
+    if row["status"]=="available" and held_caption(row.get("caption")):return "sold_ready"
+    if row["status"]!="review":return "protected"
     if not str(row.get("name") or "").strip():return "missing_name_price"
     valid_price=isinstance(row.get("price"),int) and row["price"]>0
     evidence=extract(row.get("caption") or "")["inferred_status"]
@@ -37,7 +38,10 @@ def review_reason(row, root):
 
 def reparsed_candidate(row):
     """Fill missing source facts only; never replace existing merchant values."""
-    if row["status"]!="review" or row["source_type"] not in ("graph","export"):return row
+    if row["source_type"] not in ("graph","export"):return row
+    if row["status"]=="available" and held_caption(row.get("caption")):
+        return {**row,"inferred_status":"sold"}
+    if row["status"]!="review":return row
     parsed=extract(row.get("caption") or "")
     result=dict(row)
     if not row.get("price") and parsed["price"]:result["price"]=parsed["price"]
@@ -47,7 +51,7 @@ def reparsed_candidate(row):
         if key.startswith("waist_") and any(m.get(k) for k in ("waist_flat_cm","waist_circumference_cm","waist_unspecified_cm")):continue
         if m.get(key) is None:m[key]=value
     result["measurements"]=m
-    if row.get("inferred_status")=="unknown" and parsed["inferred_status"]=="sold":
+    if (row.get("inferred_status")=="unknown" or held_caption(row.get("caption"))) and parsed["inferred_status"]=="sold":
         result["inferred_status"]="sold"
     return result
 
@@ -69,8 +73,8 @@ def catalog_report(apply_sold=False,apply_available=False):
             target="sold" if apply_sold and reason=="sold_ready" else "available" if apply_available and reason=="available_ready" else None
             if target:
                 n=c.execute("""UPDATE products SET status=%s,name=%s,price=%s,measurements=%s,inferred_status=%s,updated_at=now()
-                    WHERE id=%s AND status='review'""",
-                    (target,candidate["name"],candidate["price"],Jsonb(candidate["measurements"]),candidate["inferred_status"],row["id"])).rowcount
+                    WHERE id=%s AND status=%s""",
+                    (target,candidate["name"],candidate["price"],Jsonb(candidate["measurements"]),candidate["inferred_status"],row["id"],row["status"])).rowcount
                 if target=="sold":changed+=n
                 else:available+=n
         if apply_available:

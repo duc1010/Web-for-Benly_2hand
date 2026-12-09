@@ -23,10 +23,10 @@ def archive_without_price(p):
 
 def sold_heading_name(name):
     # Remove status and trailing buyer annotations from the public title.
-    m=re.search(_SOLD_MARKER,folded(name or ""))
+    m=re.search(_SOLD_MARKER+"|"+_HOLD_MARKER,folded(name or ""))
     if not m:return name
     # Use raw-text match for correct offsets even with decomposed Unicode.
-    raw=re.search(r"[❌✖×🚫]+\s*(?:s+[oóòôốồổỗộơớờởỡợọỏõ]ld(?:\s+(?:out|threads))?|đã bán|hết hàng)\s*[❌✖×🚫]+",name,flags=re.I)
+    raw=re.search(r"[❌✖×🚫]+\s*(?:s+[oóòôốồổỗộơớờởỡợọỏõ]ld(?:\s+(?:out|threads))?|đã bán|hết hàng|pending(?:\s+l)?|peding|tạm hết|đã cọc)\s*[❌✖×🚫]+",name,flags=re.I)
     return name[:raw.start()].strip() if raw and name[:raw.start()].strip() else name
 
 def extract(caption):
@@ -79,7 +79,8 @@ def extract(caption):
     sold = sold or bool(re.search(_SOLD_MARKER,heading))
     held=held_caption(raw)
     available = bool(re.search(r"(?:^|\n)\s*(?:con hang|available)\s*[✅ !.]*\s*(?:\n|$)",s))
-    status = "unknown" if held or sold==available else ("sold" if sold else "available")
+    # Merchant policy: hold/deposit/temporary unavailability is SOLD in the catalog.
+    status = "sold" if held else ("unknown" if sold==available else ("sold" if sold else "available"))
     category = next((name for name,pat in [("Shorts",r"\b(?:shorts|quan short|quan ngan)\b"),("Cargo",r"\b(?:cargo|tui hop)\b"),("Workwear",r"\bworkwear\b"),("Jeans",r"\b(?:jeans?|denim|quan bo)\b")] if re.search(pat,s)),"")
     first = next((line.strip()[:160] for line in raw.splitlines() if line.strip()),"")
     if first.strip("🔥 ✨💥"):

@@ -49,4 +49,12 @@ class CatalogReviewTests(unittest.TestCase):
         self.assertEqual(review_reason(candidate,self.root),"sold_ready")
     def test_pending_not_for_sale(self):
         r={**self.row,"caption":"Jeans ❌PENDING❌\n• Zá: 160\nEo: 80 | Dài: 100 | Ống: 28","inferred_status":"unknown"}
-        self.assertEqual(review_reason(reparsed_candidate(r),self.root),"hold_marker")
+        self.assertEqual(review_reason(reparsed_candidate(r),self.root),"sold_ready")
+
+    def test_existing_available_hold_to_sold(self):
+        r={**self.row,"status":"available","caption":"Jeans ❌đã cọc❌","inferred_status":"available"}
+        candidate=reparsed_candidate(r)
+        self.assertEqual(candidate["inferred_status"],"sold")
+        self.assertEqual(review_reason(candidate,self.root),"sold_ready")
+        for status in ("reserved","hidden","sold"):
+            self.assertEqual(review_reason(reparsed_candidate({**r,"status":status}),self.root),"protected")

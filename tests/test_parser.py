@@ -68,6 +68,6 @@ class ParserTests(unittest.TestCase):
         from backend.parser import held_caption
         for marker in ("❌PENDING❌","❌Peding❌","❌tạm hết❌","❌đã cọc❌","❌PENDING L❌"):
             self.assertTrue(held_caption("Jeans "+marker+"\n• Zá: 160"))
-            self.assertEqual(extract("Jeans "+marker)["inferred_status"],"unknown")
+            self.assertEqual(extract("Jeans "+marker)["inferred_status"],"sold")
 
 if __name__=="__main__":unittest.main()

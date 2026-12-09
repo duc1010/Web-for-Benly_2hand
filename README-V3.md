@@ -110,3 +110,6 @@ Parser recognizes decorated SOLD suffix on title, labelled Zá shorthand and Eo 
 
 ### V3.9.3 legacy archive and hold markers
 Explicit decorated SOLD in the first two nonempty heading lines supports suffix annotations, SSOLD, and SOLD Threads. For a SOLD item with explicit blank price field and a recorded length, preserve null price; the storefront says Không lưu giá. Pending, deposited and temporarily unavailable captions stay out of sale; existing reserved/hidden/sold states are protected. Pants with known waist, length and opening may be available without thigh measurement. No fabricated values. Non-product/upper-body entries still require merchant review. Public sold titles strip status and trailing annotations. No schema changes.
+
+### V3.9.4 BENLY stock policy
+Merchant explicitly requests PENDING, Peding, PENDING L, tạm hết and đã cọc markers to count as SOLD in the catalog. Parser, sync and catalog review use this mapping. Review also catches existing available Instagram items bearing these markers. Reserved, hidden and sold rows remain protected; no order or revenue changes. Archive eligibility still applies to review rows, and no prices are invented. Original captions are preserved. SOLD remains sticky; removing a marker does not automatically reopen an item.
