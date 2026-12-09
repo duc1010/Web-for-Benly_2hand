@@ -104,3 +104,6 @@ Admin product filters use confirmed color/graphic rather than title-derived cate
 
 ### V3.9.1 merchant-confirmed stock rule
 BENLY confirms no SOLD means available. Run `python -m backend.catalog_review` for preview and `python -m backend.catalog_review --apply-available --apply-sold` to publish eligible review items and enable ig_auto_publish. Requires positive price, local image and waist/length/opening/thigh for available; ambiguous SOLD markers remain in review. Explicit SOLD wins; protected statuses are not reopened. Auto publishing applies to live Graph sync, including history fetched from Graph. No AI classification or database schema changes.
+
+### V3.9.2 legacy captions
+Parser recognizes decorated SOLD suffix on title, labelled Zá shorthand and Eo chun ranges. Catalog preview re-parses stored review captions without writes; publishing writes only missing price/name/measurements and explicit SOLD evidence for eligible rows, never overwrites existing facts or protected stock. Ambiguous captions and missing garment measurements remain in review. No media downloads or AI inference required.

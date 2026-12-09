@@ -43,4 +43,18 @@ class ParserTests(unittest.TestCase):
     def test_shorthand_requires_label(self):
         self.assertIsNone(extract("Eo: 84-90\nĐộ ngầu 10/10\n280")["price"])
         self.assertIsNone(extract("Giá: 170\nGiá: 280")["price"])
+    def test_legacy_title_sold_and_price(self):
+        p=extract("Baggy jeans big pockets ❌SOLD❌\n| Eo: 80 | Dài: 101 | Ống: 27 | Đùi: 32\n• Zá: 220\nBank full: Giảm 50% ship\nT315")
+        self.assertEqual(p["inferred_status"],"sold")
+        self.assertEqual(p["price"],220000)
+        self.assertEqual(p["name"],"Baggy jeans big pockets")
+    def test_legacy_sold_no_space(self):
+        self.assertEqual(extract("BAGGY JEANS❌SOLD❌\nGiá: 180")["inferred_status"],"sold")
+    def test_elastic_waist(self):
+        self.assertEqual(extract("JEANS LOE\n• Eo chun: 76-82 | Dài: 110")["measurements"]["waist_unspecified_cm"],"76–82")
+    def test_policy_not_sold(self):
+        self.assertEqual(extract("Jeans\nGiá: 170\nQuy định ❌SOLD❌ = đã bán")["inferred_status"],"unknown")
+    def test_legacy_multiple_prices(self):
+        self.assertIsNone(extract("Jeans\n• Zá: 220\nGiá: 170")["price"])
+
 if __name__=="__main__":unittest.main()

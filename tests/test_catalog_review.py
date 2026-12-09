@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from backend.catalog_review import local_images,review_reason
+from backend.catalog_review import local_images,review_reason,reparsed_candidate
 
 class CatalogReviewTests(unittest.TestCase):
     def setUp(self):
@@ -26,3 +26,18 @@ class CatalogReviewTests(unittest.TestCase):
         row={**self.row,"caption":"CUSTOM\nGiá: 180","inferred_status":"unknown","measurements":{"waist_unspecified_cm":"80–90","length_cm":104,"leg_opening_cm":30,"thigh_cm":34}}
         self.assertEqual(review_reason(row,self.root),"available_ready")
         self.assertEqual(review_reason({**row,"caption":"SOLD?\nGiá: 180"},self.root),"stock_conflict")
+
+    def test_legacy_recovery(self):
+        row={**self.row,"caption":"Jeans❌SOLD❌\n• Zá: 220\nEo chun: 76-82","price":None,"inferred_status":"unknown"}
+        result=reparsed_candidate(row)
+        self.assertEqual(result["price"],220000)
+        self.assertEqual(result["measurements"]["waist_unspecified_cm"],"76–82")
+        self.assertEqual(review_reason(result,self.root),"sold_ready")
+        self.assertIsNone(row["price"])
+    def test_preserve_existing_facts(self):
+        row={**self.row,"caption":"Jeans❌SOLD❌\n• Zá: 220\nEo chun: 76-82","measurements":{"waist_circumference_cm":85}}
+        result=reparsed_candidate(row)
+        self.assertEqual(result["price"],180000)
+        self.assertEqual(result["name"],"CUSTOM")
+        self.assertNotIn("waist_unspecified_cm",result["measurements"])
+        self.assertEqual(reparsed_candidate({**row,"status":"hidden"}),{**row,"status":"hidden"})
