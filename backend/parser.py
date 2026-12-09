@@ -68,6 +68,15 @@ def extract(caption):
                 upper=float(high.replace(",","."))
                 if 0<n<=upper<=250: measurements[key]=f"{n:g}–{upper:g}"
             elif 0<n<=250: measurements[key]=n
+    # BENLY upper garments use Ngang and Dai, not Ngang eo.
+    # Require an explicit width label on a measurement line/pipe segment.
+    widths=re.findall(r"(?:^|[\n|])[\t •\-]*ngang(?:[ \t]+ao)?[ \t]*[:=][ \t]*(\d{1,3}(?:[.,]\d+)?)(?:[ \t]*[-–—~][ \t]*(\d{1,3}(?:[.,]\d+)?))?[ \t]*(?:cm\b)?[ \t]*(?=[|\n]|$)",s)
+    if len(set(widths))==1:
+        low,high=widths[0]
+        a=float(low.replace(",","."))
+        b=float(high.replace(",",".")) if high else a
+        if 0<a<=b<=250:
+            measurements["width_cm"]=f"{a:g}–{b:g}" if high else a
     condition = re.search(r"\b(?:condition|tinh trang|do moi)\s*[:=-]?\s*(\d{1,2}(?:[.,]\d+)?\s*/\s*10|\d{1,3}\s*%)",s)
     condition_text=next((m.group(1).strip()[:100] for m in re.finditer(r"(?im)^\s*(?:[^\w\n]*)(?:tình trạng|tinh trang|condition|độ mới)\s*[:=]\s*([^\n]+)",raw)), "")
     material=next((m.group(1).strip()[:300] for m in re.finditer(r"(?im)^\s*(?:[^\w\n]*)(?:chất liệu|chat lieu|material)\s*[:=]\s*([^\n]+)",raw)), "")

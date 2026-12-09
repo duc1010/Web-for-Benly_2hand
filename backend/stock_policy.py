@@ -14,7 +14,11 @@ def classify(p,allow_available=False,now=None):
     if any(x in s for x in ("sold","da ban","het hang")):return "review"
     if not s.strip():return "review"
     m=p.get("measurements") or {}
-    if not m.get("length_cm") or not m.get("leg_opening_cm"):return "review"
-    if not any(m.get(k) for k in ("waist_flat_cm","waist_circumference_cm","waist_unspecified_cm")):return "review"
+    waist=any(m.get(k) for k in ("waist_flat_cm","waist_circumference_cm","waist_unspecified_cm"))
+    pants_specific=waist or any(m.get(k) for k in ("leg_opening_cm","thigh_cm","rise_cm","front_rise_cm","back_rise_cm","hip_cm"))
+    # Select the size profile by explicit measurements, never the product title.
+    upper_ready=bool(m.get("width_cm") and m.get("length_cm") and not pants_specific)
+    pants_ready=bool(waist and m.get("length_cm") and m.get("leg_opening_cm"))
+    if not (upper_ready or pants_ready):return "review"
     if not any(x.get("type")=="image" for x in p.get("media",[])):return "review"
     return "available"

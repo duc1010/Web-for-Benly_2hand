@@ -113,3 +113,6 @@ Explicit decorated SOLD in the first two nonempty heading lines supports suffix 
 
 ### V3.9.4 BENLY stock policy
 Merchant explicitly requests PENDING, Peding, PENDING L, tạm hết and đã cọc markers to count as SOLD in the catalog. Parser, sync and catalog review use this mapping. Review also catches existing available Instagram items bearing these markers. Reserved, hidden and sold rows remain protected; no order or revenue changes. Archive eligibility still applies to review rows, and no prices are invented. Original captions are preserved. SOLD remains sticky; removing a marker does not automatically reopen an item.
+
+### V3.9.5 upper garment measurements
+Recognize explicitly labelled Ngang/Ngang áo as width_cm, separate from Ngang eo. Upper profile requires width and length and no pants-specific measurements; pants continue to require waist, length and opening. Name and category are not used to infer profile. Catalog preview fills missing width for review rows and applies only on publication. Existing confirmed values and protected stock stay unchanged. Admin and storefront display Ngang áo; storefront adds width range filter. The optional AI audit remains unchanged in this patch.

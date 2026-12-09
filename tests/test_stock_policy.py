@@ -24,3 +24,12 @@ class StockTests(unittest.TestCase):
         self.assertEqual(classify({**self.p,"measurements":m},True,self.now),"available")
     def test_pending_never_available(self):
         self.assertEqual(classify({**self.p,"caption":"Jeans ❌PENDING❌\nGiá: 280"},True,self.now),"sold")
+
+    def test_upper_ready(self):
+        p={**self.p,"name":"CUSTOM","category":"","caption":"Ngang: 57 | Dài: 76\nGiá: 130","measurements":{"width_cm":57,"length_cm":76}}
+        self.assertEqual(classify(p,True),"available")
+        self.assertEqual(classify(p,False),"review")
+        self.assertEqual(classify({**p,"price":None},True),"review")
+        self.assertEqual(classify({**p,"measurements":{"length_cm":76}},True),"review")
+        self.assertEqual(classify({**p,"measurements":{**p["measurements"],"waist_flat_cm":40}},True),"review")
+        self.assertEqual(classify({**p,"caption":"❌PENDING❌\n"+p["caption"]},True),"sold")

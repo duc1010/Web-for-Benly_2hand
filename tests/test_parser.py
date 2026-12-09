@@ -70,4 +70,14 @@ class ParserTests(unittest.TestCase):
             self.assertTrue(held_caption("Jeans "+marker+"\n• Zá: 160"))
             self.assertEqual(extract("Jeans "+marker)["inferred_status"],"sold")
 
+    def test_upper_measurements(self):
+        for title,width,price in (("INC HAWAII",57,130),("EVI.SU GILE CUSTOM",60,210)):
+            p=extract(f"{title}\n• Ngang: {width} | Dài: 76 |\n💸 Giá: {price}")
+            self.assertEqual(p["measurements"],{"width_cm":width,"length_cm":76})
+            self.assertEqual(p["price"],price*1000)
+    def test_width_not_waist(self):
+        self.assertNotIn("width_cm",extract("Jeans\nNgang eo: 42 | Dài: 100 | Ống: 28")["measurements"])
+    def test_conflicting_width(self):
+        self.assertNotIn("width_cm",extract("Áo\nNgang: 50 | Dài: 76\nNgang: 60")["measurements"])
+
 if __name__=="__main__":unittest.main()

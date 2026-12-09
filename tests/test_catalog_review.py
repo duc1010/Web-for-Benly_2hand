@@ -58,3 +58,10 @@ class CatalogReviewTests(unittest.TestCase):
         self.assertEqual(review_reason(candidate,self.root),"sold_ready")
         for status in ("reserved","hidden","sold"):
             self.assertEqual(review_reason(reparsed_candidate({**r,"status":status}),self.root),"protected")
+
+    def test_recover_upper_width(self):
+        r={**self.row,"caption":"INC HAWAII\n• Ngang: 57 | Dài: 76 |\n💸 Giá: 130","inferred_status":"unknown","price":130000,"measurements":{"length_cm":76}}
+        candidate=reparsed_candidate(r)
+        self.assertEqual(candidate["measurements"],{"length_cm":76,"width_cm":57})
+        self.assertEqual(review_reason(candidate,self.root),"available_ready")
+        self.assertEqual(r["measurements"],{"length_cm":76})
