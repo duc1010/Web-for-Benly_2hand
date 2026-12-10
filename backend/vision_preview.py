@@ -53,6 +53,37 @@ def verified_facts(row):
         return {"color":"unknown","graphic":"unknown"}
     return {"color":v.get("color","unknown"),"graphic":v.get("graphic","unknown")}
 
+def catalog_facts(row):
+    """Use fresh AI suggestions as provisional catalog filters, never as verified facts."""
+    facts=verified_facts(row)
+    result={**facts,"color_source":"unknown","graphic_source":"unknown"}
+    verified=row.get("vision_verified") or {}
+    fingerprint=media_hash(row["media"])
+    if isinstance(verified,dict) and verified.get("media_hash")==fingerprint:
+        for key in ("color","graphic"):
+            if facts[key]!="unknown":result[key+"_source"]="verified"
+        # Respect an explicit merchant decision, including unknown.
+        return result
+    s=row.get("vision_suggestion") or {}
+    if not isinstance(s,dict) or s.get("version")!=VISION_VERSION or s.get("media_hash")!=fingerprint:return result
+    suggested=s.get("visual_suggestion")
+    if not isinstance(suggested,dict):return result
+    color=color_group(suggested.get("color"))
+    if color!="unknown":result.update(color=color,color_source="ai")
+    if suggested.get("graphic")=="present":
+        result.update(graphic="present",graphic_source="ai")
+    elif suggested.get("graphic")=="unknown":
+        # A tentative minimalist suggestion requires at least two distinct photos,
+        # every listed media item to be a photo, and every photo to be assessed.
+        # Never treat unknown / partial coverage as evidence of absence.
+        urls={x.get("url") for x in row["media"] if isinstance(x,dict) and x.get("type")=="image" and isinstance(x.get("url"),str)}
+        obs=s.get("image_results") or []
+        if (len(urls)>=2 and all(isinstance(x,dict) and x.get("type")=="image" and x.get("url") in urls for x in row["media"])
+            and not s.get("skipped_images") and isinstance(obs,list) and all(isinstance(x,dict) and x.get("graphic")=="not_visible" for x in obs)
+            and {x.get("image") for x in obs}==urls):
+            result.update(graphic="plain",graphic_source="ai")
+    return result
+
 def infer_image(payload):
     prompt=("Inspect only the main garment (pants, shirt, jacket or vest) in the supplied image. Return exactly two fields. If no single garment is identifiable, use unknown for both. "
              "color: first check for a visible camouflage pattern on the garment (woodland, desert, digital or urban camo); if clear return camo, regardless of base color. Otherwise choose black, blue (including blue denim), green, white, or other (all remaining colors, including gray, beige, brown and non-camo multicolor). Ignore background and small decorations. Unknown only if uncertain. "

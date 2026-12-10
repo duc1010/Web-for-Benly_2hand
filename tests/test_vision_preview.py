@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from PIL import Image
-from backend.vision_preview import image_payload,VisualFacts,preview,aggregate,media_hash,verified_facts,color_group,VISION_VERSION
+from backend.vision_preview import image_payload,VisualFacts,preview,aggregate,media_hash,verified_facts,color_group,VISION_VERSION,catalog_facts
 from pydantic import ValidationError
 
 class VisionPreviewTests(unittest.TestCase):
@@ -59,3 +59,23 @@ class VisionPreviewTests(unittest.TestCase):
         self.assertEqual(VisualFacts.model_validate({"color":"camo","graphic":"not_visible"}).color,"camo")
         self.assertEqual(aggregate([{"color":"other","graphic":"not_visible"},{"color":"other","graphic":"unknown"},{"color":"blue","graphic":"unknown"}])["color"],"other")
         self.assertEqual(aggregate([{"color":"camo","graphic":"not_visible"},{"color":"camo","graphic":"not_visible"},{"color":"green","graphic":"unknown"}])["color"],"camo")
+
+    def test_catalog_ai_fallback(self):
+        media=[{"type":"image","url":"/media/a.jpg"},{"type":"image","url":"/media/b.jpg"}]
+        row={"media":media,"vision_suggestion":{"version":VISION_VERSION,"media_hash":media_hash(media),"visual_suggestion":{"color":"camo","graphic":"present"}}}
+        self.assertEqual(catalog_facts(row),{"color":"camo","graphic":"present","color_source":"ai","graphic_source":"ai"})
+        self.assertEqual(verified_facts(row)["color"],"unknown")
+        row["vision_verified"]={"media_hash":media_hash(media),"color":"black","graphic":"plain"}
+        self.assertEqual(catalog_facts(row),{"color":"black","graphic":"plain","color_source":"verified","graphic_source":"verified"})
+        row["media"]=[]
+        self.assertEqual(catalog_facts(row)["color"],"unknown")
+    def test_catalog_plain_requires_full_coverage(self):
+        media=[{"type":"image","url":"/media/a.jpg"},{"type":"image","url":"/media/b.jpg"}]
+        s={"version":VISION_VERSION,"media_hash":media_hash(media),"visual_suggestion":{"color":"blue","graphic":"unknown"},"image_results":[{"image":x["url"],"graphic":"not_visible"} for x in media],"skipped_images":[]}
+        row={"media":media,"vision_suggestion":s}
+        self.assertEqual(catalog_facts(row)["graphic"],"plain")
+        s["image_results"][1]["graphic"]="unknown"
+        self.assertEqual(catalog_facts(row)["graphic"],"unknown")
+        s["image_results"][1]["graphic"]="not_visible"
+        s["image_results"].pop()
+        self.assertEqual(catalog_facts(row)["graphic"],"unknown")

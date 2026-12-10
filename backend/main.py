@@ -13,7 +13,7 @@ from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
 from backend.ai import suggest,preserve_history
-from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group
+from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group, catalog_facts
 from backend.parser import extract, sold_heading_name
 from backend.catalog_review import catalog_report, local_images
 from backend.instagram import router as instagram_router, scheduler, recover_interrupted
@@ -86,7 +86,7 @@ def public_product(p):
             "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],
             "image":images[0] if images else "", "images":images,"media":p["media"],
             "measurements":p["measurements"],"condition":p["condition"],"material":p["material"],
-            "caption":caption,**verified_facts(p),"note":"Số đo được giữ theo cách ghi của shop."}
+            "caption":caption,**catalog_facts(p),"note":"Số đo được giữ theo cách ghi của shop."}
 
 @app.get("/api/products")
 def products():
@@ -111,13 +111,13 @@ def review(status:Literal["all","review","available","sold","reserved","hidden"]
             candidates=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id",args).fetchall()
             filtered=[]
             for row in candidates:
-                v=verified_facts(row)
+                v=catalog_facts(row)
                 if (not color or (color_group(v["color"])==color if color in ("black","blue","white","camo","other","unknown") else v["color"]==color)) and (not graphic or v["graphic"]==graphic):filtered.append(row)
             total=len(filtered);rows=filtered[offset:offset+limit]
         else:
             total=c.execute("SELECT count(*) AS n FROM products"+where,args).fetchone()["n"]
             rows=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id LIMIT %s OFFSET %s",args+(limit,offset)).fetchall()
-    return {"total":total,"items":[{**r,"vision_media_hash":media_hash(r["media"]),"vision_current":verified_facts(r)} for r in rows]}
+    return {"total":total,"items":[{**r,"vision_media_hash":media_hash(r["media"]),"vision_current":verified_facts(r),"vision_catalog":catalog_facts(r)} for r in rows]}
 
 class CatalogReviewIn(BaseModel):
     apply_sold:bool=False
