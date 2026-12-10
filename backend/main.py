@@ -95,7 +95,7 @@ def products():
     return [item for p in rows if (item:=public_product(p))["images"]]
 
 @app.get("/api/admin/products",dependencies=[Depends(admin)])
-def review(status:Literal["all","review","available","sold","reserved","hidden"]="review",limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),q:str=Query("",max_length=200),category:str=Query("",max_length=50),size:str=Query("",max_length=80),min_price:int|None=Query(None,ge=0),max_price:int|None=Query(None,ge=0),color:str=Query("",max_length=20),graphic:str=Query("",max_length=20)):
+def review(status:Literal["all","review","available","sold","reserved","hidden"]="review",limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),q:str=Query("",max_length=200),category:str=Query("",max_length=50),size:str=Query("",max_length=80),min_price:int|None=Query(None,ge=0),max_price:int|None=Query(None,ge=0),color:str=Query("",max_length=20),graphic:str=Query("",max_length=20),cargo:str=Query("",max_length=20)):
     clauses=[];params=[]
     if status!="all":clauses.append("status=%s");params.append(status)
     if q:
@@ -107,17 +107,17 @@ def review(status:Literal["all","review","available","sold","reserved","hidden"]
     where=" WHERE "+" AND ".join(clauses) if clauses else ""
     args=tuple(params)
     with connect() as c:
-        if color or graphic:
+        if color or graphic or cargo:
             candidates=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id",args).fetchall()
             filtered=[]
             for row in candidates:
                 v=catalog_facts(row)
-                if (not color or (color_group(v["color"])==color if color in ("black","blue","white","camo","other","unknown") else v["color"]==color)) and (not graphic or v["graphic"]==graphic):filtered.append(row)
+                if (not color or (color_group(v["color"])==color if color in ("black","blue","white","camo","other","unknown") else v["color"]==color)) and (not graphic or v["graphic"]==graphic) and (not cargo or v["cargo"]==cargo):filtered.append(row)
             total=len(filtered);rows=filtered[offset:offset+limit]
         else:
             total=c.execute("SELECT count(*) AS n FROM products"+where,args).fetchone()["n"]
             rows=c.execute("SELECT * FROM products"+where+" ORDER BY posted_at DESC NULLS LAST,id LIMIT %s OFFSET %s",args+(limit,offset)).fetchall()
-    return {"total":total,"items":[{**r,"vision_media_hash":media_hash(r["media"]),"vision_current":verified_facts(r),"vision_catalog":catalog_facts(r)} for r in rows]}
+    return {"total":total,"items":[{**r,"vision_media_hash":media_hash(r["media"]),"vision_current":{**verified_facts(r),**({"cargo":r["vision_verified"]["cargo"]} if isinstance(r.get("vision_verified"),dict) and r["vision_verified"].get("media_hash")==media_hash(r["media"]) and "cargo" in r["vision_verified"] else {})},"vision_catalog":catalog_facts(r)} for r in rows]}
 
 class CatalogReviewIn(BaseModel):
     apply_sold:bool=False
@@ -161,6 +161,7 @@ def ai_product(pid:str):
 class VisionReview(BaseModel):
     color:Literal["black","blue","gray","white","brown","beige","green","red","yellow","orange","pink","purple","multicolor","other","unknown","camo"]
     graphic:Literal["present","plain","unknown"]
+    cargo:Literal["present","absent","unknown"]|None=None
     media_hash:str
 
 @app.post("/api/admin/products/{pid}/vision",dependencies=[Depends(admin)])
@@ -179,12 +180,15 @@ def vision_product(pid:str):
 @app.put("/api/admin/products/{pid}/vision",dependencies=[Depends(admin)])
 def confirm_vision(pid:str,p:VisionReview):
     with connect() as c:
-        row=c.execute("SELECT media FROM products WHERE id=%s FOR UPDATE",(pid,)).fetchone()
+        row=c.execute("SELECT media,vision_verified FROM products WHERE id=%s FOR UPDATE",(pid,)).fetchone()
         if not row:raise HTTPException(404,"Product not found")
         if p.media_hash!=media_hash(row["media"]):raise HTTPException(409,"Media changed; reopen product")
         if not any(m.get("type")=="image" for m in row["media"]):raise HTTPException(422,"No product image")
-        c.execute("UPDATE products SET vision_verified=%s WHERE id=%s",(Jsonb(p.model_dump()),pid))
-    return {"verified":p.model_dump()}
+        data=p.model_dump(exclude_none=True)
+        old=row.get("vision_verified") or {}
+        if p.cargo is None and old.get("media_hash")==p.media_hash and "cargo" in old:data["cargo"]=old["cargo"]
+        c.execute("UPDATE products SET vision_verified=%s WHERE id=%s",(Jsonb(data),pid))
+    return {"verified":data}
 
 @app.post("/api/orders",status_code=201)
 def order(p:OrderIn):

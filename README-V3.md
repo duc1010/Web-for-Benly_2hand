@@ -128,3 +128,6 @@ Public/admin filters use verified visual facts first, otherwise fresh current-ve
 
 ### V3.9.9 legacy sold shirts in storefront
 Previously published Instagram/export items may lack width_cm because catalog review protects sold rows. Public catalog now projects missing width/length from explicit unambiguous Ngang and Dài labels, only for upper measurement profiles without pants evidence, preserving stored values and stock. The existing Áo filter uses the recovered width. No database writes, no AI rerun, no reimport. Hidden/review/reserved and missing-media items remain excluded. Upper garments without explicit recoverable measurements require manual review.
+
+### V3.9.10 cargo pocket filter
+Phong cách now includes independent Túi hộp toggle alongside Có họa tiết and Tối giản. Vision v7 uses a separate cargo-only inference per image; existing fresh v6 image color/graphic results can be reused on CLI runs. Legacy v6 color/graphic suggestions stay usable until refreshed. Cargo requires visible outer-leg utility pockets, not ordinary pockets or upper-garment pockets. Only positive evidence is provisional; absence requires merchant confirmation. Admin supports cargo filtering and confirmation. No stock or price changes and no DB schema migration.

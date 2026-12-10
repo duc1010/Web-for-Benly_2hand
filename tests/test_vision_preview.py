@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from PIL import Image
-from backend.vision_preview import image_payload,VisualFacts,preview,aggregate,media_hash,verified_facts,color_group,VISION_VERSION,catalog_facts
+from backend.vision_preview import image_payload,VisualFacts,preview,aggregate,media_hash,verified_facts,color_group,VISION_VERSION,catalog_facts,CargoFacts,LEGACY_VERSION
 from pydantic import ValidationError
 
 class VisionPreviewTests(unittest.TestCase):
@@ -30,19 +30,20 @@ class VisionPreviewTests(unittest.TestCase):
     @patch("backend.vision_preview.image_payload",return_value="test-image")
     @patch("backend.vision_preview.httpx.post")
     def test_preview_schema_and_payload(self,post,payload):
-        post.return_value.json.return_value={"message":{"content":'{"color":"black","graphic":"present"}'}}
+        post.return_value.json.side_effect=[{"message":{"content":'{"color":"black","graphic":"present"}'}},{"message":{"content":'{"cargo":"present"}'}}]
         r=preview([{"type":"image","url":"/media/test.jpg"}])
         self.assertEqual(r["version"],VISION_VERSION)
-        self.assertEqual(set(r["visual_suggestion"]),{"color","graphic"})
+        self.assertEqual(set(r["visual_suggestion"]),{"color","graphic","cargo"})
         self.assertTrue(r["review_required"])
-        body=post.call_args.kwargs["json"]
-        self.assertEqual(set(body["format"]["properties"]),set(r["visual_suggestion"]))
+        body=post.call_args_list[0].kwargs["json"]
+        self.assertEqual(set(body["format"]["properties"]),{"color","graphic"})
+        self.assertEqual(set(post.call_args_list[1].kwargs["json"]["format"]["properties"]),{"cargo"})
         self.assertEqual(body["messages"][0]["images"],["test-image"])
         self.assertFalse(body["think"])
 
     def test_aggregate(self):
-        self.assertEqual(aggregate([{"color":"blue","graphic":"not_visible"},{"color":"blue","graphic":"present"},{"color":"gray","graphic":"unknown"}]),{"color":"blue","graphic":"present"})
-        self.assertEqual(aggregate([{"color":"black","graphic":"not_visible"},{"color":"blue","graphic":"not_visible"}]),{"color":"unknown","graphic":"unknown"})
+        self.assertEqual(aggregate([{"color":"blue","graphic":"not_visible"},{"color":"blue","graphic":"present"},{"color":"gray","graphic":"unknown"}]),{"color":"blue","graphic":"present","cargo":"unknown"})
+        self.assertEqual(aggregate([{"color":"black","graphic":"not_visible"},{"color":"blue","graphic":"not_visible"}]),{"color":"unknown","graphic":"unknown","cargo":"unknown"})
     def test_verified_stale(self):
         media=[{"type":"image","url":"/media/x.jpg"}]
         row={"media":media,"vision_verified":{"media_hash":media_hash(media),"color":"blue","graphic":"plain"}}
@@ -63,10 +64,10 @@ class VisionPreviewTests(unittest.TestCase):
     def test_catalog_ai_fallback(self):
         media=[{"type":"image","url":"/media/a.jpg"},{"type":"image","url":"/media/b.jpg"}]
         row={"media":media,"vision_suggestion":{"version":VISION_VERSION,"media_hash":media_hash(media),"visual_suggestion":{"color":"camo","graphic":"present"}}}
-        self.assertEqual(catalog_facts(row),{"color":"camo","graphic":"present","color_source":"ai","graphic_source":"ai"})
+        self.assertEqual(catalog_facts(row),{"color":"camo","graphic":"present","color_source":"ai","graphic_source":"ai","cargo":"unknown","cargo_source":"unknown"})
         self.assertEqual(verified_facts(row)["color"],"unknown")
         row["vision_verified"]={"media_hash":media_hash(media),"color":"black","graphic":"plain"}
-        self.assertEqual(catalog_facts(row),{"color":"black","graphic":"plain","color_source":"verified","graphic_source":"verified"})
+        self.assertEqual(catalog_facts(row),{"color":"black","graphic":"plain","color_source":"verified","graphic_source":"verified","cargo":"unknown","cargo_source":"unknown"})
         row["media"]=[]
         self.assertEqual(catalog_facts(row)["color"],"unknown")
     def test_catalog_plain_requires_full_coverage(self):
@@ -79,3 +80,17 @@ class VisionPreviewTests(unittest.TestCase):
         s["image_results"][1]["graphic"]="not_visible"
         s["image_results"].pop()
         self.assertEqual(catalog_facts(row)["graphic"],"unknown")
+
+    def test_cargo_separate_and_legacy(self):
+        media=[{"type":"image","url":"/media/a.jpg"}]
+        row={"media":media,"vision_suggestion":{"version":LEGACY_VERSION,"media_hash":media_hash(media),"visual_suggestion":{"color":"camo","graphic":"present"}}}
+        self.assertEqual(catalog_facts(row)["color"],"camo")
+        self.assertEqual(catalog_facts(row)["cargo"],"unknown")
+        row["vision_suggestion"]["version"]=VISION_VERSION
+        row["vision_suggestion"]["visual_suggestion"]["cargo"]="present"
+        self.assertEqual(catalog_facts(row)["cargo"],"present")
+        row["vision_verified"]={"media_hash":media_hash(media),"color":"black","graphic":"plain","cargo":"absent"}
+        self.assertEqual(catalog_facts(row)["cargo"],"absent")
+        self.assertEqual(aggregate([{"color":"blue","graphic":"present","cargo":"present"}])["cargo"],"present")
+        self.assertEqual(aggregate([{"color":"blue","graphic":"not_visible","cargo":"not_visible"}])["cargo"],"unknown")
+        self.assertEqual(CargoFacts.model_validate({"cargo":"present"}).cargo,"present")
