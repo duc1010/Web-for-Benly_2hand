@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from PIL import Image
-from backend.vision_preview import image_payload,VisualFacts,preview,aggregate,media_hash,verified_facts
+from backend.vision_preview import image_payload,VisualFacts,preview,aggregate,media_hash,verified_facts,color_group,VISION_VERSION
 from pydantic import ValidationError
 
 class VisionPreviewTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class VisionPreviewTests(unittest.TestCase):
     def test_preview_schema_and_payload(self,post,payload):
         post.return_value.json.return_value={"message":{"content":'{"color":"black","graphic":"present"}'}}
         r=preview([{"type":"image","url":"/media/test.jpg"}])
-        self.assertEqual(r["version"],"visual-color-graphic-v4")
+        self.assertEqual(r["version"],VISION_VERSION)
         self.assertEqual(set(r["visual_suggestion"]),{"color","graphic"})
         self.assertTrue(r["review_required"])
         body=post.call_args.kwargs["json"]
@@ -49,3 +49,13 @@ class VisionPreviewTests(unittest.TestCase):
         self.assertEqual(verified_facts(row),{"color":"blue","graphic":"plain"})
         row["media"]=[]
         self.assertEqual(verified_facts(row),{"color":"unknown","graphic":"unknown"})
+
+    def test_color_groups(self):
+        for c in ("blue","green"):self.assertEqual(color_group(c),"blue")
+        for c in ("gray","brown","beige","red","yellow","orange","pink","purple","multicolor","other"):self.assertEqual(color_group(c),"other")
+        for c in ("black","white","camo","unknown"):self.assertEqual(color_group(c),c)
+        self.assertEqual(color_group(None),"unknown")
+    def test_camo_and_other_votes(self):
+        self.assertEqual(VisualFacts.model_validate({"color":"camo","graphic":"not_visible"}).color,"camo")
+        self.assertEqual(aggregate([{"color":"other","graphic":"not_visible"},{"color":"other","graphic":"unknown"},{"color":"blue","graphic":"unknown"}])["color"],"other")
+        self.assertEqual(aggregate([{"color":"camo","graphic":"not_visible"},{"color":"camo","graphic":"not_visible"},{"color":"green","graphic":"unknown"}])["color"],"camo")

@@ -13,7 +13,7 @@ from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
 from backend.ai import suggest,preserve_history
-from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts
+from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group
 from backend.parser import extract, sold_heading_name
 from backend.catalog_review import catalog_report, local_images
 from backend.instagram import router as instagram_router, scheduler, recover_interrupted
@@ -112,7 +112,7 @@ def review(status:Literal["all","review","available","sold","reserved","hidden"]
             filtered=[]
             for row in candidates:
                 v=verified_facts(row)
-                if (not color or v["color"]==color) and (not graphic or v["graphic"]==graphic):filtered.append(row)
+                if (not color or (color_group(v["color"])==color if color in ("black","blue","white","camo","other","unknown") else v["color"]==color)) and (not graphic or v["graphic"]==graphic):filtered.append(row)
             total=len(filtered);rows=filtered[offset:offset+limit]
         else:
             total=c.execute("SELECT count(*) AS n FROM products"+where,args).fetchone()["n"]
@@ -159,7 +159,7 @@ def ai_product(pid:str):
     return {"suggestion":result,"review_required":True}
 
 class VisionReview(BaseModel):
-    color:Literal["black","blue","gray","white","brown","beige","green","red","yellow","orange","pink","purple","multicolor","other","unknown"]
+    color:Literal["black","blue","gray","white","brown","beige","green","red","yellow","orange","pink","purple","multicolor","other","unknown","camo"]
     graphic:Literal["present","plain","unknown"]
     media_hash:str
 
