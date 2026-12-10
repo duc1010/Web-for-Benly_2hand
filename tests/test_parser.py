@@ -1,5 +1,5 @@
 import unittest
-from backend.parser import extract
+from backend.parser import extract, catalog_measurements
 from backend.import_ig import posts_from,fix_text
 
 class ParserTests(unittest.TestCase):
@@ -79,5 +79,23 @@ class ParserTests(unittest.TestCase):
         self.assertNotIn("width_cm",extract("Jeans\nNgang eo: 42 | Dài: 100 | Ống: 28")["measurements"])
     def test_conflicting_width(self):
         self.assertNotIn("width_cm",extract("Áo\nNgang: 50 | Dài: 76\nNgang: 60")["measurements"])
+
+    def test_legacy_sold_upper_catalog_projection(self):
+        row={"source_type":"graph","status":"sold","caption":"INC HAWAII ❌SOLD❌\n• Ngang: 57 | Dài: 76 |\nGiá: 130","measurements":{"length_cm":76}}
+        self.assertEqual(catalog_measurements(row),{"length_cm":76,"width_cm":57})
+        self.assertEqual(row["measurements"],{"length_cm":76})
+        self.assertEqual(row["status"],"sold")
+        self.assertEqual(catalog_measurements({**row,"status":"available"}),{"length_cm":76,"width_cm":57})
+        for state in ("review","hidden","reserved"):
+            self.assertEqual(catalog_measurements({**row,"status":state}),row["measurements"])
+    def test_catalog_preserves_existing_and_conflicts(self):
+        row={"source_type":"graph","status":"sold","caption":"CUSTOM\nNgang áo 57 / Dài áo: 76","measurements":{"length_cm":75}}
+        self.assertEqual(catalog_measurements(row),{"length_cm":75,"width_cm":57})
+        self.assertEqual(catalog_measurements({**row,"measurements":{"width_cm":55,"length_cm":75}}),{"width_cm":55,"length_cm":75})
+        self.assertEqual(catalog_measurements({**row,"measurements":{"waist_flat_cm":42,"length_cm":100}}),{"waist_flat_cm":42,"length_cm":100})
+        self.assertEqual(catalog_measurements({**row,"caption":"CUSTOM\nNgang eo: 42 | Dài: 100"}),row["measurements"])
+        self.assertEqual(catalog_measurements({**row,"caption":"CUSTOM\nNgang: 57 | Dài: 76 | Eo: 80"}),row["measurements"])
+        self.assertEqual(catalog_measurements({**row,"caption":"CUSTOM\nNgang: 57 | Dài: 76\nNgang: 60"}),row["measurements"])
+        self.assertEqual(catalog_measurements({**row,"source_type":"manual"}),row["measurements"])
 
 if __name__=="__main__":unittest.main()

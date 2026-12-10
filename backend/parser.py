@@ -51,7 +51,7 @@ def extract(caption):
         "waist_flat_cm":r"ngang eo|eo ngang",
         "waist_circumference_cm":r"vong eo",
         "waist_unspecified_cm":r"eo",
-        "length_cm":r"dai quan|chieu dai|dai",
+        "length_cm":r"dai quan|dai ao|chieu dai|dai",
         "leg_opening_cm":r"rong ong|ong quan|ong",
         "thigh_cm":r"rong dui|dui",
         "rise_cm":r"day quan|day",
@@ -70,7 +70,7 @@ def extract(caption):
             elif 0<n<=250: measurements[key]=n
     # BENLY upper garments use Ngang and Dai, not Ngang eo.
     # Require an explicit width label on a measurement line/pipe segment.
-    widths=re.findall(r"(?:^|[\n|])[\t •\-]*ngang(?:[ \t]+ao)?[ \t]*[:=][ \t]*(\d{1,3}(?:[.,]\d+)?)(?:[ \t]*[-–—~][ \t]*(\d{1,3}(?:[.,]\d+)?))?[ \t]*(?:cm\b)?[ \t]*(?=[|\n]|$)",s)
+    widths=re.findall(r"(?:^|[\n|/])[\t •\-]*ngang(?:[ \t]+ao)?(?:[ \t]*[:=][ \t]*|[ \t]+)(\d{1,3}(?:[.,]\d+)?)(?:[ \t]*[-–—~][ \t]*(\d{1,3}(?:[.,]\d+)?))?[ \t]*(?:cm\b)?[ \t]*(?=[|/\n]|$)",s)
     if len(set(widths))==1:
         low,high=widths[0]
         a=float(low.replace(",","."))
@@ -100,3 +100,24 @@ def extract(caption):
     return {"name":first,"category":category,"price":next(iter(prices)) if len(prices)==1 else None,
             "size":size.group(1).upper() if size else "", "measurements":measurements,
             "condition":condition.group(1) if condition else condition_text, "material":material, "inferred_status":status}
+
+
+def catalog_measurements(row):
+    """Recover explicit upper-garment measurements for legacy published rows.
+    Read-only projection; do not alter stored facts or infer from product names.
+    """
+    original=row.get("measurements") or {}
+    if not isinstance(original,dict):return {}
+    result=dict(original)
+    if row.get("source_type") not in ("graph","export") or row.get("status") not in ("sold","available"):
+        return result
+    pants_keys=("waist_flat_cm","waist_circumference_cm","waist_unspecified_cm",
+                "leg_opening_cm","thigh_cm","rise_cm","front_rise_cm","back_rise_cm","hip_cm")
+    if any(result.get(k) is not None for k in pants_keys):return result
+    if result.get("width_cm") is not None and result.get("length_cm") is not None:return result
+    parsed=extract(row.get("caption") or "")["measurements"]
+    if any(parsed.get(k) is not None for k in pants_keys):return result
+    if parsed.get("width_cm") is None or parsed.get("length_cm") is None:return result
+    for key in ("width_cm","length_cm"):
+        if result.get(key) is None:result[key]=parsed[key]
+    return result

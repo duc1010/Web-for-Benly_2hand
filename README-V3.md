@@ -125,3 +125,6 @@ Public and admin catalog filters offer black, blue/green (Xanh), white, camo and
 
 ### V3.9.8 working catalog filters
 Public/admin filters use verified visual facts first, otherwise fresh current-version AI suggestions marked provisional. No verified fields are written. Provisional plain requires all media to be photos, at least two distinct photos, full coverage, no skipped images and all observations not_visible. Unknown is never treated as plain. Storefront adds Áo/Quần by explicit measurement profile (not title), hides incompatible measurement inputs and clears those values when switching. Có họa tiết/Tối giản toggle off when clicked again; reset clears all filters. Camouflage alone is not graphic. AI Text and Vision inference prompts unchanged in this patch.
+
+### V3.9.9 legacy sold shirts in storefront
+Previously published Instagram/export items may lack width_cm because catalog review protects sold rows. Public catalog now projects missing width/length from explicit unambiguous Ngang and Dài labels, only for upper measurement profiles without pants evidence, preserving stored values and stock. The existing Áo filter uses the recovered width. No database writes, no AI rerun, no reimport. Hidden/review/reserved and missing-media items remain excluded. Upper garments without explicit recoverable measurements require manual review.
