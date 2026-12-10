@@ -30,7 +30,7 @@ class VisionPreviewTests(unittest.TestCase):
     @patch("backend.vision_preview.image_payload",return_value="test-image")
     @patch("backend.vision_preview.httpx.post")
     def test_preview_schema_and_payload(self,post,payload):
-        post.return_value.json.side_effect=[{"message":{"content":'{"color":"black"}'}},{"message":{"content":'{"graphic":"present"}'}},{"message":{"content":'{"cargo":"present"}'}}]
+        post.return_value.json.side_effect=[{"message":{"content":'{"color":"black"}'}},{"message":{"content":'{"graphic":"present"}'}}]
         r=preview([{"type":"image","url":"/media/test.jpg"}])
         self.assertEqual(r["version"],VISION_VERSION)
         self.assertEqual(set(r["visual_suggestion"]),{"color","graphic","cargo"})
@@ -38,8 +38,9 @@ class VisionPreviewTests(unittest.TestCase):
         body=post.call_args_list[0].kwargs["json"]
         self.assertEqual(set(body["format"]["properties"]),{"color"})
         self.assertEqual(set(post.call_args_list[1].kwargs["json"]["format"]["properties"]),{"graphic"})
-        self.assertEqual(set(post.call_args_list[2].kwargs["json"]["format"]["properties"]),{"cargo"})
-        self.assertEqual(post.call_args_list[2].kwargs["json"]["options"]["num_ctx"],4096)
+        self.assertEqual(post.call_count,2)
+        self.assertEqual(r["visual_suggestion"]["cargo"],"unknown")
+        self.assertIsNone(r["cargo_size"])
         self.assertEqual(body["messages"][0]["images"],["test-image"])
         self.assertFalse(body["think"])
 
@@ -117,6 +118,8 @@ class VisionPreviewTests(unittest.TestCase):
         r2=preview(media,cached=r)
         self.assertEqual(r2["graphic_task"],"split-v8")
         self.assertEqual(r2["visual_suggestion"]["graphic"],"present")
+        self.assertEqual(r2["visual_suggestion"]["cargo"],"present")
+        self.assertEqual(r2["cargo_size"],768)
         color.assert_not_called()
         graphic.assert_called_once()
         cargo.assert_called_once()

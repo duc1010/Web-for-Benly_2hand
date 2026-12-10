@@ -181,7 +181,7 @@ def preview(media,max_images=3,cached=None,cargo_size=768,cargo_only=False):
         if not isinstance(url,str) or url in seen:continue
         seen.add(url)
         try:
-            cargo_payload=image_payload(url,root,cargo_size)
+            cargo_payload=image_payload(url,root,cargo_size) if cargo_only else None
             prev=reuse.get(url)
             if cargo_only and not prev:raise ValueError("Missing cached color/graphic for image")
             base_payload=None if cargo_only or (prev and graphic_split) else image_payload(url,root)
@@ -190,7 +190,9 @@ def preview(media,max_images=3,cached=None,cargo_size=768,cargo_only=False):
         sources.append(url)
         color=prev["color"] if prev else infer_color(base_payload)
         graphic=prev["graphic"] if prev and (cargo_only or graphic_split) else infer_graphic(base_payload)
-        if prev and old.get("version")==VISION_VERSION and old.get("cargo_size")==cargo_size and prev["cargo"] in ("present","not_visible","unknown"):
+        if not cargo_only:
+            cargo=prev["cargo"] if prev else "unknown"
+        elif prev and old.get("version")==VISION_VERSION and old.get("cargo_size")==cargo_size and prev["cargo"] in ("present","not_visible","unknown"):
             cargo=prev["cargo"]
         else:
             cargo=infer_cargo(cargo_payload,cargo_size)
@@ -201,7 +203,7 @@ def preview(media,max_images=3,cached=None,cargo_size=768,cargo_only=False):
     return {"version":VISION_VERSION,"model":model_name(),"media_hash":media_hash(media),
             "images":sources,"image_count":len(sources),"image_results":observations,"skipped_images":errors,
             "visual_suggestion":aggregate(observations),"review_required":True,"max_images":max_images,
-            "cargo_size":cargo_size,"graphic_task":"split-v8" if not cargo_only or graphic_split else "legacy"}
+            "cargo_size":cargo_size if cargo_only else (old.get("cargo_size") if reusable(old,media,max_images) and set(sources)==set(old.get("images",[])) else None),"graphic_task":"split-v8" if not cargo_only or graphic_split else "legacy"}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -211,7 +213,7 @@ def main():
     p.add_argument("--max-images",type=int,choices=[1,2,3],default=3)
     p.add_argument("--save",action="store_true",help="Save suggestions only")
     p.add_argument("--cargo-size",type=int,choices=[512,768,1024],default=768)
-    p.add_argument("--cargo-only",action="store_true",help="Recheck cargo while preserving existing color and graphic")
+    p.add_argument("--cargo-only",action="store_true",help="Optional experimental cargo test; default runs only color and graphic")
     p.add_argument("--fresh",action="store_true",help="Force cargo re-inference even if current resolution was already tested")
     args=p.parse_args()
     if not 1<=args.limit<=100:p.error("limit must be 1..100")
@@ -226,9 +228,10 @@ def main():
         cache=row["vision_suggestion"] or {}
         if args.cargo_only and not reusable(cache,row["media"],args.max_images):
             no_cache+=1;continue
-        if args.save and not args.fresh and not args.id and reusable(cache,row["media"],args.max_images) and cache.get("version")==VISION_VERSION and cache.get("cargo_size")==args.cargo_size and (args.cargo_only or cache.get("graphic_task")=="split-v8") and not cache.get("skipped_images"):
+        if args.save and not args.fresh and not args.id and reusable(cache,row["media"],args.max_images) and cache.get("version")==VISION_VERSION and (cache.get("cargo_size")==args.cargo_size if args.cargo_only else cache.get("graphic_task")=="split-v8") and not cache.get("skipped_images"):
             skipped+=1;continue
-        if args.fresh:cache={**cache,"cargo_size":None}
+        if args.fresh and args.cargo_only:cache={**cache,"cargo_size":None}
+        elif args.fresh:cache={**cache,"graphic_task":"legacy"}
         attempted+=1
         try:
             result=preview(row["media"],args.max_images,cache,args.cargo_size,args.cargo_only)
@@ -249,8 +252,10 @@ def main():
     print(f"VISION {'SAVE SUGGESTIONS' if args.save else 'PREVIEW ONLY'}: {ok} success, {errors} errors, {skipped} cached. No product facts or inventory changes.")
     print("Status:",args.status,"eligible:",len(rows),"attempted:",attempted)
     print("New color suggestions:",dict(colors),"New graphic suggestions:",dict(graphics))
-    print("New cargo suggestions:",dict(cargos))
-    print("Cargo image observations:",dict(cargo_observations),"No reusable cache:",no_cache,"Cargo size:",args.cargo_size,"Cargo only:",args.cargo_only)
+    if args.cargo_only:
+        print("New cargo suggestions:",dict(cargos))
+        print("Cargo image observations:",dict(cargo_observations),"No reusable cache:",no_cache,"Cargo size:",args.cargo_size,"Cargo only:",args.cargo_only)
+    else:print("Cargo inference paused; existing observations retained when cache is compatible.")
     if errors or (not ok and not skipped):raise SystemExit(1)
 
 if __name__=="__main__":main()
