@@ -137,3 +137,6 @@ Separate color, graphic and cargo inference. Cargo looks for extra large pockets
 
 ### V3.9.11 pause experimental cargo
 Merchant postponed cargo filtering. Storefront and admin controls hide cargo; default vision inference (CLI and admin) only runs Color and Graphic. Existing compatible cached cargo observations and manually verified fields are retained, and are not used by the storefront UI. The experimental `--cargo-only` path remains available for future testing. Cache completion for normal runs depends on the split Graphic task, not cargo. No inventory, price or measurement changes.
+
+### V3.9.12 visual filters only for in-stock storefront
+Color and style filters appear only on #available. Leaving the page clears those selections, and archived and general catalog routes ignore them independently of UI state. Price, measurements, search, sort and garment type remain available. Admin and saved AI data are unchanged. No new AI processing needed for sold products.
