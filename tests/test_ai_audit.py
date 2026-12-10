@@ -74,3 +74,23 @@ class AIAuditTests(unittest.TestCase):
         self.assertFalse(new["previous_v3"]["agreement"])
         self.assertNotIn("previous_v2",new["previous_v3"])
         self.assertEqual(new["previous_v2"]["version"],"caption-audit-v2")
+
+    def test_upper_width_and_legacy_price(self):
+        c="INC HAWAII\n• Ngang: 57 | Dài: 76 |\n• Zá: 130"
+        r=compare(c,result(gia="130",ngang="57",dai="76"))
+        self.assertTrue(r["agreement"],r["differences"])
+        self.assertEqual(r["ai"]["measurements"]["width_cm"],"57")
+        self.assertEqual(r["ai"]["price"],130000)
+        self.assertNotIn("waist_flat_cm",r["ai"]["measurements"])
+        self.assertEqual(compact_caption(c),"INC HAWAII\n• Ngang: 57\nDài: 76\n• Zá: 130")
+    def test_new_stock_markers(self):
+        for mark in ("PENDING","Peding","tạm hết","đã cọc","SSOLD","SOLD Threads"):
+            c=f"JEANS ❌{mark}❌\n• Zá: 170"
+            self.assertTrue(compare(c,result(gia="170",status="sold"))["agreement"])
+    def test_blank_price_not_guessed(self):
+        c="JEANS ❌SOLD❌112\n• Zá:"
+        self.assertTrue(compare(c,result(status="sold"))["agreement"])
+        self.assertFalse(compare(c,result(gia="112",status="sold"))["agreement"])
+    def test_preserve_v4(self):
+        r=preserve_history({"version":"caption-audit-v5"},{"version":"caption-audit-v4","agreement":True})
+        self.assertTrue(r["previous_v4"]["agreement"])
