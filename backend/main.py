@@ -168,9 +168,9 @@ class VisionReview(BaseModel):
 def vision_product(pid:str):
     if not admin_v31_ai_enabled():raise HTTPException(409,"AI is disabled in Settings")
     with connect() as c:
-        row=c.execute("SELECT media FROM products WHERE id=%s",(pid,)).fetchone()
+        row=c.execute("SELECT media,vision_suggestion FROM products WHERE id=%s",(pid,)).fetchone()
     if not row:raise HTTPException(404,"Product not found")
-    try:result=vision_preview(row["media"])
+    try:result=vision_preview(row["media"],cached=row["vision_suggestion"])
     except Exception:raise HTTPException(503,"Vision failed; check Ollama and local images")
     with connect() as c:
         if c.execute("UPDATE products SET vision_suggestion=%s WHERE id=%s AND media=%s",(Jsonb(result),pid,Jsonb(row["media"]))).rowcount!=1:

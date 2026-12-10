@@ -30,14 +30,16 @@ class VisionPreviewTests(unittest.TestCase):
     @patch("backend.vision_preview.image_payload",return_value="test-image")
     @patch("backend.vision_preview.httpx.post")
     def test_preview_schema_and_payload(self,post,payload):
-        post.return_value.json.side_effect=[{"message":{"content":'{"color":"black","graphic":"present"}'}},{"message":{"content":'{"cargo":"present"}'}}]
+        post.return_value.json.side_effect=[{"message":{"content":'{"color":"black"}'}},{"message":{"content":'{"graphic":"present"}'}},{"message":{"content":'{"cargo":"present"}'}}]
         r=preview([{"type":"image","url":"/media/test.jpg"}])
         self.assertEqual(r["version"],VISION_VERSION)
         self.assertEqual(set(r["visual_suggestion"]),{"color","graphic","cargo"})
         self.assertTrue(r["review_required"])
         body=post.call_args_list[0].kwargs["json"]
-        self.assertEqual(set(body["format"]["properties"]),{"color","graphic"})
-        self.assertEqual(set(post.call_args_list[1].kwargs["json"]["format"]["properties"]),{"cargo"})
+        self.assertEqual(set(body["format"]["properties"]),{"color"})
+        self.assertEqual(set(post.call_args_list[1].kwargs["json"]["format"]["properties"]),{"graphic"})
+        self.assertEqual(set(post.call_args_list[2].kwargs["json"]["format"]["properties"]),{"cargo"})
+        self.assertEqual(post.call_args_list[2].kwargs["json"]["options"]["num_ctx"],4096)
         self.assertEqual(body["messages"][0]["images"],["test-image"])
         self.assertFalse(body["think"])
 
@@ -94,3 +96,37 @@ class VisionPreviewTests(unittest.TestCase):
         self.assertEqual(aggregate([{"color":"blue","graphic":"present","cargo":"present"}])["cargo"],"present")
         self.assertEqual(aggregate([{"color":"blue","graphic":"not_visible","cargo":"not_visible"}])["cargo"],"unknown")
         self.assertEqual(CargoFacts.model_validate({"cargo":"present"}).cargo,"present")
+
+    @patch("backend.vision_preview.model_name",return_value="model")
+    @patch("backend.vision_preview.image_payload",return_value="image")
+    @patch("backend.vision_preview.infer_cargo",return_value="present")
+    @patch("backend.vision_preview.infer_graphic",return_value="present")
+    @patch("backend.vision_preview.infer_color",return_value="white")
+    def test_cargo_only_preserves_legacy(self,color,graphic,cargo,payload,model):
+        media=[{"type":"image","url":"/media/a.jpg"}]
+        cache={"version":"visual-color-graphic-v7","model":"model","media_hash":media_hash(media),"max_images":3,
+               "images":["/media/a.jpg"],"image_results":[{"image":"/media/a.jpg","color":"blue","graphic":"not_visible","cargo":"unknown"}]}
+        r=preview(media,cached=cache,cargo_only=True)
+        self.assertEqual(r["visual_suggestion"],{"color":"blue","graphic":"unknown","cargo":"present"})
+        self.assertEqual(r["graphic_task"],"legacy")
+        color.assert_not_called()
+        graphic.assert_not_called()
+        cargo.assert_called_once_with("image",768)
+        self.assertEqual(payload.call_args.args[0],"/media/a.jpg")
+        self.assertEqual(payload.call_args.args[2],768)
+        r2=preview(media,cached=r)
+        self.assertEqual(r2["graphic_task"],"split-v8")
+        self.assertEqual(r2["visual_suggestion"]["graphic"],"present")
+        color.assert_not_called()
+        graphic.assert_called_once()
+        cargo.assert_called_once()
+    def test_higher_resolution_payload(self):
+        import base64,io
+        with tempfile.TemporaryDirectory() as tmp:
+            Image.new("RGB",(1600,1200)).save(Path(tmp)/"a.png")
+            for size in (512,768,1024):
+                with Image.open(io.BytesIO(base64.b64decode(image_payload("/media/a.png",tmp,size)))) as im:
+                    self.assertEqual(max(im.size),size)
+    def test_cargo_only_rejects_missing_cache(self):
+        with self.assertRaises(ValueError):
+            preview([{"type":"image","url":"/media/a.jpg"}],cargo_only=True)
