@@ -114,3 +114,10 @@ CREATE TABLE IF NOT EXISTS payment_events (
     reference text NOT NULL, amount bigint NOT NULL, provider_link_id text,
     created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(payment_code,reference)
 );
+
+-- V4.9.2: delivery operations without changing existing orders or inventory.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_error text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_expected_at text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_actual_fee integer;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS packed_at timestamptz;

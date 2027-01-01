@@ -252,7 +252,7 @@ def checkout(data:Checkout,user=Depends(account)):
     return {"id":oid,"amount":amount,"shipping_fee":fee,"reserve_until":order["reserve_until"],"checkout_url":payment_link(intent) if intent else None}
 @router.get("/orders")
 def customer_orders(user=Depends(account)):
-    with connect() as c: return c.execute("SELECT id,status,payment_method,payment_status,amount,shipping_fee,created_at,reserve_until,tracking_code,shipment_status FROM orders WHERE customer_id=%s ORDER BY created_at DESC LIMIT 100",(user["id"],)).fetchall()
+    with connect() as c: return c.execute("SELECT id,status,payment_method,payment_status,amount,shipping_fee,created_at,reserve_until,tracking_code,shipment_status,shipment_expected_at,packed_at FROM orders WHERE customer_id=%s ORDER BY created_at DESC LIMIT 100",(user["id"],)).fetchall()
 class Topup(BaseModel):
     amount:int=Field(ge=10000,le=2000000)
 @router.post("/topup",dependencies=[Depends(same_origin)])
@@ -368,13 +368,13 @@ def parcel_info(count):
         if any(v<=0 for v in values.values()): raise ValueError()
         values["weight"]*=count
         values["height"]*=count
-        if values["weight"]>50000 or any(values[k]>200 for k in ("length","width","height")): raise ValueError()
+        if values["weight"]>20000 or any(values[k]>200 for k in ("length","width","height")): raise ValueError()
         return values
     except (KeyError,ValueError): raise HTTPException(503,"Chưa cấu hình kích thước kiện hàng phù hợp")
 def ghn_call(action,payload,method="POST"):
     if not config_on("GHN_ENABLED") or not os.getenv("GHN_TOKEN") or not os.getenv("GHN_SHOP_ID"): raise HTTPException(503,"GHN chưa được cấu hình")
     try:
-        url=os.getenv("GHN_BASE","https://online-gateway.ghn.vn/shiip/public-api")+"/v2/shipping-order/"+action
+        url=os.getenv("GHN_BASE","https://online-gateway.ghn.vn/shiip/public-api").rstrip("/") + ("/v2/a5/gen-token" if action=="print" else "/v2/shipping-order/"+action)
         headers={"Token":os.environ["GHN_TOKEN"],"ShopId":os.environ["GHN_SHOP_ID"]}
         r=httpx.request(method,url,headers=headers,json=payload if method=="POST" else None,params=payload if method=="GET" else None,timeout=15)
         r.raise_for_status(); result=r.json()
@@ -393,28 +393,54 @@ def quote(data:Quote,user=Depends(account)):
         if len(rows)!=len(data.product_ids) or any(r["status"]!="available" or not r["price"] for r in rows): raise HTTPException(409,"Sản phẩm không còn khả dụng")
         fee=shipping_fee(a,rows); subtotal=sum(r["price"] for r in rows)
     return {"subtotal":subtotal,"shipping_fee":fee,"amount":subtotal+fee}
+SHIP_TERMINAL={"delivered","cancel","returned","lost","damage"}
+def shipment_payload(row,count):
+    a=row["address_snapshot"]
+    return {"to_name":a["recipient"],"to_phone":a["phone"].replace("+84","0",1),"to_address":a["street"],"to_ward_name":a["ward_name"],"to_province_name":a["province_name"],"is_new_to_address":True,"payment_type_id":1,"required_note":os.getenv("GHN_REQUIRED_NOTE","KHONGCHOXEMHANG"),"service_type_id":2,"client_order_code":str(row["id"]),"cod_amount":0,"content":"Quan ao secondhand",**parcel_info(count)}
 def shipment_tick():
     if not config_on("GHN_ENABLED"): return
     with connect() as c:
-        rows=c.execute("""SELECT * FROM orders WHERE status='confirmed' AND customer_id IS NOT NULL AND address_snapshot IS NOT NULL AND payment_status='paid' AND payment_method IN ('qr','wallet') AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED""").fetchall()
-        for row in rows:
-            c.execute("UPDATE orders SET shipment_checked_at=now() WHERE id=%s",(row["id"],))
+        candidates=c.execute("""SELECT id FROM orders WHERE status='confirmed' AND customer_id IS NOT NULL AND address_snapshot IS NOT NULL AND payment_status='paid' AND payment_method IN ('qr','wallet') AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') ORDER BY created_at LIMIT 10""").fetchall()
+    for candidate in candidates:
+        with connect() as c:
+            row=c.execute("""SELECT * FROM orders WHERE id=%s AND status='confirmed' AND payment_status='paid' AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') FOR UPDATE SKIP LOCKED""",(candidate["id"],)).fetchone()
+            if not row: continue
+            c.execute("UPDATE orders SET shipment_checked_at=now(),shipment_attempts=shipment_attempts+1 WHERE id=%s",(row["id"],))
             try:
-                a=row["address_snapshot"]; count=c.execute("SELECT count(*) AS n FROM order_items WHERE order_id=%s",(row["id"],)).fetchone()["n"]
-                payload={"to_name":a["recipient"],"to_phone":a["phone"].replace("+84","0",1),"to_address":a["street"],"to_ward_name":a["ward_name"],"to_province_name":a["province_name"],"is_new_to_address":True,"payment_type_id":1,"required_note":"KHONGCHOXEMHANG","service_type_id":2,"client_order_code":str(row["id"]),"cod_amount":0,"content":"Quan ao secondhand",**parcel_info(count)}
-                result=ghn_call("create",payload)
+                count=c.execute("SELECT count(*) AS n FROM order_items WHERE order_id=%s",(row["id"],)).fetchone()["n"]
+                result=None
+                if row["shipment_attempts"]:
+                    try: result=ghn_call("detail-by-client-code",{"client_order_code":str(row["id"])},"GET")
+                    except HTTPException: pass # create uses the same unique client_order_code
+                if not result: result=ghn_call("create",shipment_payload(row,count))
                 code=result.get("order_code")
-                if not code: raise ValueError()
-                c.execute("UPDATE orders SET tracking_code=%s,shipment_status='created' WHERE id=%s",(code,row["id"]))
-            except (HTTPException,ValueError,KeyError): c.execute("UPDATE orders SET shipment_status='retry_required' WHERE id=%s",(row["id"],))
+                if not isinstance(code,str) or not re.fullmatch(r"[A-Za-z0-9-]{3,50}",code): raise ValueError()
+                if result.get("cod_amount",0)!=0 or (result.get("client_order_code") and result["client_order_code"]!=str(row["id"])): raise ValueError()
+                fee=result.get("total_fee"); expected=result.get("expected_delivery_time") or result.get("leadtime")
+                c.execute("UPDATE orders SET tracking_code=%s,shipment_status=%s,shipment_error=NULL,shipment_actual_fee=%s,shipment_expected_at=%s WHERE id=%s",(code,result.get("status") or "created",fee if type(fee) is int else None,str(expected) if expected else None,row["id"]))
+            except (HTTPException,ValueError,KeyError):
+                c.execute("UPDATE orders SET shipment_status='retry_required',shipment_error='Chưa tạo hoặc chưa xác minh được vận đơn GHN' WHERE id=%s",(row["id"],))
+                log.warning("GHN retry required: %s",row["id"])
     with connect() as c:
-        rows=c.execute("""SELECT id,tracking_code FROM orders WHERE tracking_code IS NOT NULL AND COALESCE(shipment_status,'') NOT IN ('delivered','cancel','returned','lost','damage') AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '15 minutes') ORDER BY shipment_checked_at NULLS FIRST LIMIT 20 FOR UPDATE SKIP LOCKED""").fetchall()
-        for row in rows:
+        candidates=c.execute("""SELECT id FROM orders WHERE tracking_code IS NOT NULL AND COALESCE(shipment_status,'') NOT IN ('delivered','cancel','returned','lost','damage') AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '15 minutes') ORDER BY shipment_checked_at NULLS FIRST LIMIT 20""").fetchall()
+    for candidate in candidates:
+        with connect() as c:
+            row=c.execute("SELECT id,tracking_code FROM orders WHERE id=%s FOR UPDATE SKIP LOCKED",(candidate["id"],)).fetchone()
+            if not row or not row["tracking_code"]:continue
             c.execute("UPDATE orders SET shipment_checked_at=now() WHERE id=%s",(row["id"],))
             try:
                 data=ghn_call("detail",{"order_code":row["tracking_code"]},"GET")
-                if data.get("status"): c.execute("UPDATE orders SET shipment_status=%s WHERE id=%s",(data["status"],row["id"]))
-            except HTTPException: pass
+                if data.get("order_code")!=row["tracking_code"] or not data.get("status"): raise ValueError()
+                c.execute("UPDATE orders SET shipment_status=%s,shipment_error=NULL WHERE id=%s",(data["status"],row["id"]))
+            except (HTTPException,ValueError):
+                c.execute("UPDATE orders SET shipment_error='Chưa đồng bộ được trạng thái GHN' WHERE id=%s",(row["id"],))
+def shipping_label(tracking_code):
+    data=ghn_call("print",{"order_codes":[tracking_code]})
+    token=data.get("token")
+    if not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{6,200}",token): raise HTTPException(503,"Chưa tạo được nhãn GHN")
+    host=urlsplit(os.getenv("GHN_BASE","https://online-gateway.ghn.vn/shiip/public-api")).hostname
+    if host not in ("online-gateway.ghn.vn","dev-online-gateway.ghn.vn"): raise HTTPException(503,"GHN_BASE không hợp lệ")
+    return "https://"+host+"/a5/public-api/printA5?token="+token
 
 # V4.5: image-only virtual try-on. No size recommendations.
 import base64, binascii, io, threading

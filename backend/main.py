@@ -13,7 +13,7 @@ from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
-from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin
+from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin, shipping_label
 from backend.ai import suggest,preserve_history
 from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group, catalog_facts
 from backend.parser import extract, sold_heading_name, catalog_measurements
@@ -282,3 +282,24 @@ def registered_customers(limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0
     with connect() as c:
         return c.execute("SELECT a.id,a.email,a.name,a.created_at,d.phone,d.province_name,d.ward_name FROM customer_accounts a LEFT JOIN customer_addresses d ON d.customer_id=a.id ORDER BY a.created_at DESC LIMIT %s OFFSET %s",(limit,offset)).fetchall()
 
+
+@app.post("/api/admin/orders/{oid}/shipping/retry",dependencies=[Depends(admin)])
+def retry_shipping(oid:UUID):
+    with connect() as c:
+        row=c.execute("UPDATE orders SET shipment_checked_at=NULL WHERE id=%s AND status='confirmed' AND payment_status='paid' RETURNING id",(oid,)).fetchone()
+        if not row: raise HTTPException(409,"Chỉ xử lý vận đơn của đơn đã thanh toán")
+    return {"ok":True}
+
+@app.post("/api/admin/orders/{oid}/shipping/packed",dependencies=[Depends(admin)])
+def mark_packed(oid:UUID):
+    with connect() as c:
+        row=c.execute("UPDATE orders SET packed_at=COALESCE(packed_at,now()) WHERE id=%s AND status='confirmed' AND payment_status='paid' RETURNING id",(oid,)).fetchone()
+        if not row: raise HTTPException(409,"Đơn chưa được thanh toán")
+    return {"ok":True}
+
+@app.post("/api/admin/orders/{oid}/shipping/label",dependencies=[Depends(admin)])
+def label(oid:UUID):
+    with connect() as c:
+        row=c.execute("SELECT tracking_code FROM orders WHERE id=%s AND payment_status='paid'",(oid,)).fetchone()
+    if not row or not row["tracking_code"]: raise HTTPException(409,"Chưa có mã vận đơn GHN")
+    return {"url":shipping_label(row["tracking_code"])}
