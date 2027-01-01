@@ -88,3 +88,5 @@ CREATE TABLE IF NOT EXISTS payment_intents(code bigserial PRIMARY KEY,customer_i
 CREATE TABLE IF NOT EXISTS wallet_ledger(id bigserial PRIMARY KEY,customer_id uuid NOT NULL REFERENCES customer_accounts(id),amount bigint NOT NULL CHECK(amount<>0),reference text UNIQUE NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS wallet_customer ON wallet_ledger(customer_id);
 CREATE INDEX IF NOT EXISTS orders_customer ON orders(customer_id,created_at DESC);
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_checked_at timestamptz;

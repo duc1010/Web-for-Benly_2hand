@@ -12,7 +12,7 @@ from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
-from backend.commerce import router as commerce_router, expire_reservations
+from backend.commerce import router as commerce_router, expire_reservations, shipment_tick
 from backend.ai import suggest,preserve_history
 from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group, catalog_facts
 from backend.parser import extract, sold_heading_name, catalog_measurements
@@ -37,7 +37,9 @@ async def lifespan(app):
     worker.start()
     def commerce_worker():
         while not stop.is_set():
-            try: expire_reservations()
+            try:
+                expire_reservations()
+                shipment_tick()
             except Exception: pass
             stop.wait(30)
     threading.Thread(target=commerce_worker,daemon=True).start()
