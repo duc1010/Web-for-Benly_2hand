@@ -1,3 +1,4 @@
+import logging
 import os
 import secrets
 import threading
@@ -35,14 +36,13 @@ async def lifespan(app):
     stop=threading.Event()
     worker=threading.Thread(target=scheduler,args=(stop,),daemon=True)
     worker.start()
-    def commerce_worker():
+    def commerce_worker(task,interval):
         while not stop.is_set():
-            try:
-                expire_reservations()
-                shipment_tick()
-            except Exception: pass
-            stop.wait(30)
-    threading.Thread(target=commerce_worker,daemon=True).start()
+            try: task()
+            except Exception: logging.getLogger("benly.worker").exception("Background task %s failed",task.__name__)
+            stop.wait(interval)
+    threading.Thread(target=commerce_worker,args=(expire_reservations,2),daemon=True).start()
+    threading.Thread(target=commerce_worker,args=(shipment_tick,30),daemon=True).start()
     try:yield
     finally:stop.set()
 
@@ -104,7 +104,7 @@ def public_product(p):
     if p["status"]=="sold":
         caption="\n".join(sold_heading_name(line) if i<2 else line for i,line in enumerate(caption.splitlines()))
     return {"id":p["id"],"name":name,"category":p["category"],"price":p["price"],
-            "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],
+            "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],"reserve_until":p.get("reserve_until"),
             "image":images[0] if images else "", "images":images,"media":p["media"],
             "measurements":catalog_measurements(p),"condition":p["condition"],"material":p["material"],
             "caption":caption,**catalog_facts(p),"note":"Số đo được giữ theo cách ghi của shop."}
@@ -112,8 +112,15 @@ def public_product(p):
 @app.get("/api/products")
 def products():
     with connect() as c:
-        rows=c.execute("SELECT * FROM products WHERE status IN ('available','sold') ORDER BY posted_at DESC NULLS LAST,id").fetchall()
+        rows=c.execute("SELECT p.*, CASE WHEN p.status='reserved' THEN (SELECT max(o.reserve_until) FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.product_id=p.id AND o.status='pending') END AS reserve_until FROM products p WHERE p.status IN ('available','sold','reserved') ORDER BY p.posted_at DESC NULLS LAST,p.id").fetchall()
     return [item for p in rows if (item:=public_product(p))["images"]]
+
+@app.get("/api/stock")
+def stock_snapshot():
+    with connect() as c:
+        rows=c.execute("""SELECT p.id,p.status,p.media,CASE WHEN p.status='reserved' THEN (SELECT max(o.reserve_until) FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.product_id=p.id AND o.status='pending') END AS reserve_until FROM products p WHERE p.status IN ('available','reserved')""").fetchall()
+        now=c.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
+    return {"server_time":now,"items":[{"id":r["id"],"status":r["status"],"reserve_until":r["reserve_until"]} for r in rows if local_images(r,MEDIA)]}
 
 @app.get("/api/admin/products",dependencies=[Depends(admin)])
 def review(status:Literal["all","review","available","sold","reserved","hidden"]="review",limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0),q:str=Query("",max_length=200),category:str=Query("",max_length=50),size:str=Query("",max_length=80),min_price:int|None=Query(None,ge=0),max_price:int|None=Query(None,ge=0),color:str=Query("",max_length=20),graphic:str=Query("",max_length=20),cargo:str=Query("",max_length=20)):
@@ -255,7 +262,7 @@ def media_file(filename:str):
 @app.get("/media/{filename}")
 def public_media(filename:str):
     with connect() as c:
-        row=c.execute("SELECT 1 FROM products WHERE status IN ('available','sold') AND media @> %s LIMIT 1",(Jsonb([{"url":"/media/"+filename}]),)).fetchone()
+        row=c.execute("SELECT 1 FROM products WHERE status IN ('available','sold','reserved') AND media @> %s LIMIT 1",(Jsonb([{"url":"/media/"+filename}]),)).fetchone()
     if not row: raise HTTPException(404)
     return media_file(filename)
 @app.get("/api/admin/media/{filename}",dependencies=[Depends(admin)])

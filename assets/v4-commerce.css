@@ -218,3 +218,8 @@ body.benly-v38{--header-height:62px;--topline-height:23px;--heading-font:Cambria
  .benly-v38 .shop-quick-row .shop-result{margin-left:auto}
  .benly-v38 .shop-quick-row .quick-categories button{padding:5px 9px}
 }
+
+/* V4.9.1: same denim palette; only reservation labels are new. */
+.stock-tag.reserved{background:#f4dcac;color:#553919;border:1px solid #b68a46;font-weight:650;max-width:calc(100% - 16px);white-space:normal;line-height:1.35;text-align:left;border-radius:8px;font-size:clamp(10px,1vw,13px)}
+.detail-stock .stock-tag{position:static;display:inline-block;max-width:100%}
+.cart-reserved{font-size:.83rem;color:#725122;font-weight:600}

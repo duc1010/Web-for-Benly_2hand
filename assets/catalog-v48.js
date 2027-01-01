@@ -5,7 +5,7 @@ const live=p=>p.status==='available'&&!p.sold;
 const archived=p=>p.status==='sold'||p.sold===true;
 function premium(items){
   const seen=new Set();
-  return items.filter(p=>{if(!p||(!live(p)&&!archived(p))||!Number.isFinite(Number(p.price))||Number(p.price)<=300000||seen.has(p.id))return false;seen.add(p.id);return true;})
+  return items.filter(p=>{if(!p||(!live(p)&&!archived(p)&&p.status!=='reserved')||!Number.isFinite(Number(p.price))||Number(p.price)<=300000||seen.has(p.id))return false;seen.add(p.id);return true;})
     .sort((a,b)=>Number(b.price)-Number(a.price));
 }
 function featuredProducts(items,count=18){

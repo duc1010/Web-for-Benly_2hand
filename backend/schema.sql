@@ -98,3 +98,19 @@ CREATE TABLE IF NOT EXISTS auth_limits(key text PRIMARY KEY,window_start timesta
 
 ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS checkout_url text;
 CREATE INDEX IF NOT EXISTS products_media_v4_idx ON products USING gin(media jsonb_path_ops);
+
+-- V4.9.1: additive payment lifecycle; NULL means a legacy, possibly issued link.
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS provider_attempted boolean;
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS provider_link_id text;
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS provider_status text;
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS provider_checked_at timestamptz;
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS received_amount bigint;
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS payment_error text;
+CREATE INDEX IF NOT EXISTS payment_reconcile_idx ON payment_intents(status,provider_checked_at);
+CREATE INDEX IF NOT EXISTS orders_reservation_idx ON orders(status,reserve_until);
+CREATE INDEX IF NOT EXISTS order_items_product_idx ON order_items(product_id);
+CREATE TABLE IF NOT EXISTS payment_events (
+    id bigserial PRIMARY KEY, payment_code bigint NOT NULL REFERENCES payment_intents(code),
+    reference text NOT NULL, amount bigint NOT NULL, provider_link_id text,
+    created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(payment_code,reference)
+);

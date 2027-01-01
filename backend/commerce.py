@@ -101,7 +101,10 @@ def save_address(data:Address,user=Depends(account)):
     return {"ok":True}
 
 # V4.3: payOS signed provider requests, immutable price snapshots and wallet ledger.
-import json, time
+import json, time, logging
+from datetime import datetime, timezone, timedelta
+log=logging.getLogger("benly.commerce")
+RESERVE_SECONDS=120
 from uuid import UUID
 from psycopg.types.json import Jsonb
 from typing import Literal
@@ -116,24 +119,63 @@ def signature(data):
         return str(v)
     raw="&".join(f"{k}={value(data[k])}" for k in sorted(data))
     return hmac.new(os.environ["PAYOS_CHECKSUM_KEY"].encode(),raw.encode(),hashlib.sha256).hexdigest()
-def payment_link(intent):
-    if intent.get("checkout_url"): return intent["checkout_url"]
+def payos_request(method,path,payload=None):
     if not payos_ready(): raise HTTPException(503,"Thanh toán QR chưa được cấu hình")
-    url=os.environ["BENLY_PUBLIC_URL"].rstrip("/")
-    payload={"orderCode":intent["code"],"amount":intent["amount"],"description":f"BENLY {intent['code']}"[:25],"returnUrl":url+"/#home","cancelUrl":url+"/#home"}
-    payload["signature"]=signature(payload)
     try:
-        r=httpx.post("https://api-merchant.payos.vn/v2/payment-requests",json=payload,headers={"x-client-id":os.environ["PAYOS_CLIENT_ID"],"x-api-key":os.environ["PAYOS_API_KEY"]},timeout=15)
+        r=httpx.request(method,"https://api-merchant.payos.vn/v2/payment-requests"+path,json=payload,headers={"x-client-id":os.environ["PAYOS_CLIENT_ID"],"x-api-key":os.environ["PAYOS_API_KEY"]},timeout=8)
         r.raise_for_status(); result=r.json()
-        if result.get("code")!="00" or not result.get("data",{}).get("checkoutUrl"): raise ValueError()
-        link=result["data"]["checkoutUrl"]
-        if urlsplit(link).scheme!="https" or urlsplit(link).hostname!="pay.payos.vn": raise ValueError()
-        with connect() as c: c.execute("UPDATE payment_intents SET checkout_url=%s WHERE code=%s",(link,intent["code"]))
+        if result.get("code")!="00" or not isinstance(result.get("data"),dict): raise ValueError()
+        return result["data"]
+    except (httpx.HTTPError,ValueError,KeyError,TypeError):
+        raise HTTPException(503,"Chưa xác minh được giao dịch với payOS")
+def payment_payload(intent,deadline):
+    url=os.environ["BENLY_PUBLIC_URL"].rstrip("/")
+    result={"orderCode":intent["code"],"amount":intent["amount"],"description":f"BENLY {intent['code']}"[:25],"returnUrl":url+"/?payment="+str(intent["order_id"] or "topup")+"#home","cancelUrl":url+"/?payment="+str(intent["order_id"] or "topup")+"#home"}
+    # payOS signs exactly these five fields, not expiredAt.
+    result["signature"]=signature(result)
+    result["expiredAt"]=int(deadline.timestamp())
+    return result
+def valid_checkout_url(link):
+    return isinstance(link,str) and urlsplit(link).scheme=="https" and urlsplit(link).hostname=="pay.payos.vn"
+def payment_link(intent):
+    # Persist an attempt BEFORE external I/O. If a crash follows, expiry must
+    # reconcile rather than assume no money was received. Lock intent first,
+    # then order (same order as webhook / reconciler).
+    code=intent["code"]
+    with connect() as c:
+        first=c.execute("SELECT * FROM payment_intents WHERE code=%s FOR UPDATE",(code,)).fetchone()
+        if not first or first["status"]!="pending": raise HTTPException(409,"Đơn không còn chờ thanh toán")
+        if first["order_id"]:
+            active=c.execute("SELECT 1 FROM orders WHERE id=%s AND status='pending' AND reserve_until>clock_timestamp() FOR UPDATE",(first["order_id"],)).fetchone()
+            if not active: raise HTTPException(409,"Đã hết thời gian thanh toán")
+        fresh=first["provider_attempted"] is False
+        if fresh: c.execute("UPDATE payment_intents SET provider_attempted=true WHERE code=%s",(code,))
+    with connect() as c:
+        intent=c.execute("SELECT * FROM payment_intents WHERE code=%s FOR UPDATE",(code,)).fetchone()
+        if not intent or intent["status"]!="pending": raise HTTPException(409,"Đơn không còn chờ thanh toán")
+        if intent["order_id"]:
+            order=c.execute("SELECT status,reserve_until FROM orders WHERE id=%s FOR UPDATE",(intent["order_id"],)).fetchone()
+            if not order or order["status"]!="pending" or not order["reserve_until"] or order["reserve_until"]<=datetime.now(timezone.utc):
+                raise HTTPException(409,"Đã hết 2 phút thanh toán; đang đối soát")
+            deadline=order["reserve_until"]
+        else: deadline=intent["created_at"]+timedelta(minutes=15)
+        if deadline<=datetime.now(timezone.utc): raise HTTPException(409,"Link đã hết hạn")
+        if valid_checkout_url(intent.get("checkout_url")): return intent["checkout_url"]
+        if fresh:
+            result=payos_request("POST","",payment_payload(intent,deadline))
+            link=result.get("checkoutUrl"); link_id=result.get("paymentLinkId")
+            if not valid_checkout_url(link) or not link_id or result.get("orderCode")!=code or result.get("amount")!=intent["amount"] or result.get("currency")!="VND" or result.get("status")!="PENDING":
+                raise HTTPException(503,"Link thanh toán chưa được xác minh")
+        else:
+            # A lost create response must not create a second payment request.
+            result=payos_request("GET","/"+str(code));link_id=result.get("id")
+            if provider_state(intent,result)!="pending" or result.get("status")!="PENDING" or not isinstance(link_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{10,100}",link_id):
+                raise HTTPException(409,"Đơn đang được đối soát")
+            link="https://pay.payos.vn/web/"+link_id
+        c.execute("UPDATE payment_intents SET checkout_url=%s,provider_link_id=%s,provider_status=%s WHERE code=%s",(link,link_id,result.get("status"),code))
         return link
-    except (httpx.HTTPError,ValueError,KeyError):
-        raise HTTPException(503,"Chưa tạo được liên kết thanh toán; kiểm tra đơn hàng trước khi đặt lại")
 def create_intent(c,cid,amount,kind,oid=None):
-    return c.execute("INSERT INTO payment_intents(customer_id,amount,kind,order_id) VALUES(%s,%s,%s,%s) RETURNING *",(cid,amount,kind,oid)).fetchone()
+    return c.execute("INSERT INTO payment_intents(customer_id,amount,kind,order_id,provider_attempted) VALUES(%s,%s,%s,%s,false) RETURNING *",(cid,amount,kind,oid)).fetchone()
 def balance(c,cid):
     return c.execute("SELECT COALESCE(sum(amount),0) AS total FROM wallet_ledger WHERE customer_id=%s",(cid,)).fetchone()["total"]
 def confirm_order(c,oid):
@@ -165,20 +207,40 @@ def checkout(data:Checkout,user=Depends(account)):
     if len(ids)!=len(data.product_ids): raise HTTPException(422,"Sản phẩm trùng")
     if data.method=="qr" and not payos_ready(): raise HTTPException(503,"QR chưa cấu hình")
     if data.method=="wallet" and not config_on("BENLY_TOPUP_ENABLED"): raise HTTPException(403,"Ví chưa kích hoạt")
+    # Quote before obtaining product locks to avoid holding stock during GHN I/O.
     with connect() as c:
-        c.execute("SELECT id FROM customer_accounts WHERE id=%s FOR UPDATE",(user["id"],))
-        prior=c.execute("SELECT * FROM orders WHERE id=%s AND customer_id=%s",(data.request_id,user["id"])).fetchone()
-        if prior: raise HTTPException(409,"Đơn đã được tạo; xem lịch sử đơn hàng")
         address=c.execute("SELECT * FROM customer_addresses WHERE customer_id=%s",(user["id"],)).fetchone()
         if not address: raise HTTPException(422,"Vui lòng lưu địa chỉ giao hàng")
+        quoted_rows=c.execute("SELECT id,price,status FROM products WHERE id=ANY(%s) ORDER BY id",(ids,)).fetchall()
+        prior=c.execute("SELECT * FROM orders WHERE id=%s AND customer_id=%s",(data.request_id,user["id"])).fetchone()
+    if prior:
+        with connect() as c:
+            old_ids=[r["product_id"] for r in c.execute("SELECT product_id FROM order_items WHERE order_id=%s ORDER BY product_id",(prior["id"],)).fetchall()]
+            intent=c.execute("SELECT * FROM payment_intents WHERE order_id=%s",(prior["id"],)).fetchone()
+        if old_ids!=ids or prior["amount"]!=data.expected_amount or prior["payment_method"]!=data.method:
+            raise HTTPException(409,"Mã yêu cầu đã được sử dụng cho đơn khác")
+        return {"id":prior["id"],"amount":prior["amount"],"shipping_fee":prior["shipping_fee"],"reserve_until":prior["reserve_until"],"checkout_url":payment_link(intent) if intent and prior["status"]=="pending" else None}
+    if len(quoted_rows)!=len(ids) or any(r["status"]!="available" or not r["price"] for r in quoted_rows): raise HTTPException(409,"Món đồ đang được người khác thanh toán hoặc đã bán")
+    fee=shipping_fee(address,quoted_rows)
+    with connect() as c:
+        c.execute("SELECT id FROM customer_accounts WHERE id=%s FOR UPDATE",(user["id"],))
+        prior=c.execute("SELECT id FROM orders WHERE id=%s AND customer_id=%s",(data.request_id,user["id"])).fetchone()
+        if prior: raise HTTPException(409,"Đơn đã được tạo; xem lịch sử đơn hàng")
+        if c.execute("SELECT 1 FROM orders WHERE customer_id=%s AND status='pending' AND payment_method='qr' LIMIT 1",(user["id"],)).fetchone():
+            raise HTTPException(409,"Bạn có một đơn đang chờ thanh toán hoặc đối soát; xem lịch sử đơn hàng")
+        # Limit repeated abandoned reservations without blocking normal purchases.
+        if c.execute("SELECT count(*) AS n FROM orders WHERE customer_id=%s AND payment_method='qr' AND status='cancelled' AND created_at>now()-interval '15 minutes'",(user["id"],)).fetchone()["n"]>=3:
+            raise HTTPException(429,"Bạn đã bỏ quá nhiều phiên thanh toán; vui lòng thử lại sau 15 phút")
+        latest=c.execute("SELECT * FROM customer_addresses WHERE customer_id=%s",(user["id"],)).fetchone()
+        if latest!=address: raise HTTPException(409,"Địa chỉ thay đổi; vui lòng tính phí lại")
         rows=c.execute("SELECT id,price,status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
-        if len(rows)!=len(ids) or any(r["status"]!="available" or not r["price"] for r in rows): raise HTTPException(409,"Sản phẩm không còn khả dụng")
-        total=sum(r["price"] for r in rows); fee=shipping_fee(address,rows); amount=total+fee; oid=data.request_id
+        if rows!=quoted_rows: raise HTTPException(409,"Món đồ đang được người khác thanh toán, đã bán hoặc thay đổi giá")
+        amount=sum(r["price"] for r in rows)+fee; oid=data.request_id
         if amount!=data.expected_amount: raise HTTPException(409,"Giá hoặc phí giao hàng đã thay đổi; vui lòng báo giá lại")
         if data.method=="wallet" and balance(c,user["id"])<amount: raise HTTPException(409,"Số dư không đủ")
         address_text=", ".join(address[k] for k in ("street","ward_name","province_name"))
         details={k:address[k] for k in ("recipient","phone","province_id","province_name","ward_code","ward_name","street")}
-        c.execute("INSERT INTO orders(id,customer,contact,address,customer_id,payment_method,shipping_fee,amount,address_snapshot,reserve_until) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='qr' THEN now()+interval '30 minutes' ELSE NULL END)",(oid,address["recipient"],address["phone"],address_text,user["id"],data.method,fee,amount,Jsonb(details),data.method))
+        order=c.execute("INSERT INTO orders(id,customer,contact,address,customer_id,payment_method,shipping_fee,amount,address_snapshot,reserve_until) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='qr' THEN clock_timestamp()+%s*interval '1 second' ELSE NULL END) RETURNING reserve_until",(oid,address["recipient"],address["phone"],address_text,user["id"],data.method,fee,amount,Jsonb(details),data.method,RESERVE_SECONDS)).fetchone()
         for r in rows: c.execute("INSERT INTO order_items(order_id,product_id,price) VALUES(%s,%s,%s)",(oid,r["id"],r["price"]))
         c.execute("UPDATE products SET status='reserved',updated_at=now() WHERE id=ANY(%s)",(ids,))
         intent=None
@@ -187,10 +249,10 @@ def checkout(data:Checkout,user=Depends(account)):
             c.execute("INSERT INTO wallet_ledger(customer_id,amount,reference) VALUES(%s,%s,%s)",(user["id"],-amount,"order:"+str(oid)))
             if not confirm_order(c,oid): raise HTTPException(409,"Lỗi giữ hàng")
             c.execute("UPDATE orders SET payment_status='paid' WHERE id=%s",(oid,))
-    return {"id":oid,"amount":amount,"shipping_fee":fee,"checkout_url":payment_link(intent) if intent else None}
+    return {"id":oid,"amount":amount,"shipping_fee":fee,"reserve_until":order["reserve_until"],"checkout_url":payment_link(intent) if intent else None}
 @router.get("/orders")
 def customer_orders(user=Depends(account)):
-    with connect() as c: return c.execute("SELECT id,status,payment_method,payment_status,amount,shipping_fee,created_at,tracking_code,shipment_status FROM orders WHERE customer_id=%s ORDER BY created_at DESC LIMIT 100",(user["id"],)).fetchall()
+    with connect() as c: return c.execute("SELECT id,status,payment_method,payment_status,amount,shipping_fee,created_at,reserve_until,tracking_code,shipment_status FROM orders WHERE customer_id=%s ORDER BY created_at DESC LIMIT 100",(user["id"],)).fetchall()
 class Topup(BaseModel):
     amount:int=Field(ge=10000,le=2000000)
 @router.post("/topup",dependencies=[Depends(same_origin)])
@@ -198,6 +260,68 @@ def topup(data:Topup,user=Depends(account)):
     if not config_on("BENLY_TOPUP_ENABLED") or not payos_ready(): raise HTTPException(403,"Nạp tiền chưa được kích hoạt")
     with connect() as c: intent=create_intent(c,user["id"],data.amount,"topup")
     return {"checkout_url":payment_link(intent)}
+def provider_state(intent,data):
+    """Only authenticated provider data may determine the order outcome."""
+    if data.get("orderCode")!=intent["code"] or data.get("amount")!=intent["amount"]:
+        return "review"
+    if intent.get("provider_link_id") and data.get("id")!=intent["provider_link_id"]:
+        return "review"
+    paid=data.get("amountPaid"); remaining=data.get("amountRemaining")
+    if type(paid) is not int or type(remaining) is not int or paid<0 or remaining<0: return "review"
+    status=data.get("status")
+    if status=="PAID" and paid==intent["amount"] and remaining==0: return "paid"
+    if status in ("CANCELLED","EXPIRED") and paid==0: return "expired"
+    if paid>0 or status=="PAID": return "review"
+    return "pending"
+def set_review(c,intent,reason):
+    c.execute("UPDATE payment_intents SET status='review',payment_error=%s WHERE code=%s",(reason,intent["code"]))
+    if intent["order_id"]: c.execute("UPDATE orders SET payment_status='review' WHERE id=%s AND payment_status NOT IN ('paid','refunded')",(intent["order_id"],))
+def release_order(c,oid):
+    # Only release products owned by this still-pending order. A late callback
+    # on a cancelled order must NEVER release another customer's reservation.
+    order=c.execute("SELECT status FROM orders WHERE id=%s FOR UPDATE",(oid,)).fetchone()
+    if not order or order["status"]!="pending": return
+    c.execute("UPDATE products SET status=CASE WHEN inferred_status='sold' THEN 'sold' ELSE 'available' END,updated_at=now() WHERE status='reserved' AND id IN (SELECT product_id FROM order_items WHERE order_id=%s)",(oid,))
+    c.execute("UPDATE orders SET status='cancelled',payment_status='expired' WHERE id=%s",(oid,))
+def apply_provider_state(c,intent,data):
+    result=provider_state(intent,data); code=intent["code"]
+    c.execute("UPDATE payment_intents SET provider_status=%s,received_amount=%s,provider_link_id=COALESCE(provider_link_id,%s),provider_checked_at=now(),payment_error=NULL WHERE code=%s",(data.get("status"),data.get("amountPaid") if type(data.get("amountPaid")) is int else None,data.get("id"),code))
+    if intent["status"] in ("paid","refunded"): return result
+    if result=="paid":
+        if intent["kind"]=="topup":
+            c.execute("SELECT id FROM customer_accounts WHERE id=%s FOR UPDATE",(intent["customer_id"],))
+            c.execute("INSERT INTO wallet_ledger(customer_id,amount,reference) VALUES(%s,%s,%s) ON CONFLICT(reference) DO NOTHING",(intent["customer_id"],intent["amount"],"payos:"+str(code)))
+        else:
+            order=c.execute("SELECT status FROM orders WHERE id=%s FOR UPDATE",(intent["order_id"],)).fetchone()
+            if not order or order["status"]!="pending" or not confirm_order(c,intent["order_id"]):
+                set_review(c,intent,"Đã nhận tiền nhưng tồn kho hoặc đơn hàng không còn hợp lệ");return "review"
+            c.execute("UPDATE orders SET payment_status='paid' WHERE id=%s",(intent["order_id"],))
+        c.execute("UPDATE payment_intents SET status='paid',paid_at=now() WHERE code=%s",(code,))
+    elif result=="expired":
+        if intent["order_id"]: release_order(c,intent["order_id"])
+        c.execute("UPDATE payment_intents SET status='expired' WHERE code=%s",(code,))
+    elif result=="review": set_review(c,intent,"Số tiền, mã link hoặc trạng thái cần đối soát")
+    return result
+def reconcile_payment(code,force_cancel=False):
+    with connect() as c:
+        intent=c.execute("SELECT * FROM payment_intents WHERE code=%s FOR UPDATE",(code,)).fetchone()
+        if not intent or intent["status"] in ("paid","refunded"): return
+        order=c.execute("SELECT status,reserve_until FROM orders WHERE id=%s FOR UPDATE",(intent["order_id"],)).fetchone() if intent["order_id"] else None
+        deadline=order["reserve_until"] if order else intent["created_at"]+timedelta(minutes=15)
+        expired=bool(deadline and deadline<=datetime.now(timezone.utc))
+        if intent["provider_attempted"] is False and (expired or force_cancel):
+            if order: release_order(c,intent["order_id"])
+            c.execute("UPDATE payment_intents SET status='expired',provider_checked_at=now() WHERE code=%s",(code,));return
+        if intent["provider_attempted"] is False: return
+        try:
+            data=payos_request("GET","/"+str(code))
+            if provider_state(intent,data)=="pending" and (expired or force_cancel):
+                data=payos_request("POST","/"+str(code)+"/cancel",{"cancellationReason":"BENLY reservation expired or cancelled"})
+            apply_provider_state(c,intent,data)
+        except HTTPException:
+            c.execute("UPDATE payment_intents SET provider_checked_at=now(),payment_error='Chưa kết nối được payOS, tiếp tục giữ hàng để đối soát' WHERE code=%s",(code,))
+            log.warning("Payment reconciliation unavailable for code %s",code)
+            # Unknown provider state is not evidence of nonpayment.
 @router.post("/payos/webhook")
 def payos_webhook(body:dict):
     if not payos_ready(): raise HTTPException(503,"Unavailable")
@@ -205,32 +329,37 @@ def payos_webhook(body:dict):
     if not isinstance(data,dict) or not isinstance(sig,str) or not hmac.compare_digest(signature(data),sig.lower()): raise HTTPException(401,"Invalid signature")
     if body.get("code")!="00" or data.get("code")!="00": return {"ok":True}
     code=data.get("orderCode"); amount=data.get("amount")
-    if type(code) is not int or type(amount) is not int: raise HTTPException(422,"Invalid payment")
+    if type(code) is not int or type(amount) is not int or data.get("currency")!="VND": raise HTTPException(422,"Invalid payment")
     with connect() as c:
         intent=c.execute("SELECT * FROM payment_intents WHERE code=%s FOR UPDATE",(code,)).fetchone()
         if not intent: return {"ok":True}
-        if intent["status"] in ("paid","review"): return {"ok":True}
-        if amount!=intent["amount"] or data.get("currency")!="VND":
-            c.execute("UPDATE payment_intents SET status='review' WHERE code=%s",(code,));return {"ok":True}
-        if intent["kind"]=="topup":
-            c.execute("SELECT id FROM customer_accounts WHERE id=%s FOR UPDATE",(intent["customer_id"],))
-            c.execute("INSERT INTO wallet_ledger(customer_id,amount,reference) VALUES(%s,%s,%s) ON CONFLICT(reference) DO NOTHING",(intent["customer_id"],amount,"payos:"+str(code)))
-        else:
-            order=c.execute("SELECT *, reserve_until>now() AS active FROM orders WHERE id=%s FOR UPDATE",(intent["order_id"],)).fetchone()
-            if not order or order["status"]!="pending" or not order["active"] or not confirm_order(c,order["id"]):
-                c.execute("UPDATE payment_intents SET status='review' WHERE code=%s",(code,))
-                if order: c.execute("UPDATE orders SET payment_status='review' WHERE id=%s",(order["id"],))
-                return {"ok":True}
-            c.execute("UPDATE orders SET payment_status='paid' WHERE id=%s",(order["id"],))
-        c.execute("UPDATE payment_intents SET status='paid',paid_at=now() WHERE code=%s",(code,))
+        reference=data.get("reference")
+        if not isinstance(reference,str) or not reference or len(reference)>200: raise HTTPException(422,"Invalid reference")
+        c.execute("INSERT INTO payment_events(payment_code,reference,amount,provider_link_id) VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING",(code,reference,amount,data.get("paymentLinkId")))
+        if intent["status"] in ("paid","refunded"): return {"ok":True}
+    # Never trust a browser redirect or a partial transfer as payment.
+    reconcile_payment(code)
     return {"ok":True}
 def expire_reservations():
     with connect() as c:
-        rows=c.execute("SELECT id FROM orders WHERE status='pending' AND payment_method='qr' AND reserve_until<=now() FOR UPDATE SKIP LOCKED").fetchall()
-        for row in rows:
-            c.execute("UPDATE products SET status=CASE WHEN inferred_status='sold' THEN 'sold' ELSE 'available' END,updated_at=now() WHERE status='reserved' AND id IN (SELECT product_id FROM order_items WHERE order_id=%s)",(row["id"],))
-            c.execute("UPDATE orders SET status='cancelled' WHERE id=%s",(row["id"],))
-
+        # Retry both active and overdue links; batch work and don't block other customers.
+        rows=c.execute("""SELECT p.code FROM payment_intents p LEFT JOIN orders o ON o.id=p.order_id
+            WHERE p.status IN ('pending','review') AND (p.provider_checked_at IS NULL OR p.provider_checked_at<now()-interval '10 seconds')
+            AND (p.provider_attempted IS DISTINCT FROM false OR (o.reserve_until<=now() OR p.created_at<now()-interval '15 minutes'))
+            ORDER BY CASE WHEN o.reserve_until<=now() THEN 0 ELSE 1 END,p.provider_checked_at NULLS FIRST LIMIT 20""").fetchall()
+    from concurrent.futures import ThreadPoolExecutor
+    def run(row):
+        try: reconcile_payment(row["code"])
+        except Exception: log.exception("Payment reconciliation failed for code %s",row["code"])
+    if rows:
+        with ThreadPoolExecutor(max_workers=4) as pool: list(pool.map(run,rows))
+@router.post("/orders/{oid}/cancel",dependencies=[Depends(same_origin)])
+def cancel_payment(oid:UUID,user=Depends(account)):
+    with connect() as c:
+        intent=c.execute("SELECT p.code FROM payment_intents p JOIN orders o ON o.id=p.order_id WHERE o.id=%s AND o.customer_id=%s AND o.status='pending'",(oid,user["id"])).fetchone()
+    if not intent: raise HTTPException(409,"Đơn không còn chờ thanh toán")
+    reconcile_payment(intent["code"],True)
+    return {"ok":True}
 # V4.4: GHN quote, create idempotent shipment and authenticated polling.
 def parcel_info(count):
     # Operator-configured estimate, not measured size; verify before production.
@@ -358,13 +487,6 @@ def auth_limit(request:Request,action:str,maximum:int):
 @router.post("/orders/{oid}/pay",dependencies=[Depends(same_origin)])
 def retry_payment(oid:UUID,user=Depends(account)):
     with connect() as c:
-        intent=c.execute("""SELECT p.* FROM payment_intents p JOIN orders o ON o.id=p.order_id WHERE o.id=%s AND o.customer_id=%s AND o.status='pending' AND o.reserve_until>now() AND p.status='pending'""",(oid,user["id"])).fetchone()
+        intent=c.execute("""SELECT p.* FROM payment_intents p JOIN orders o ON o.id=p.order_id WHERE o.id=%s AND o.customer_id=%s AND o.status='pending' AND o.reserve_until>clock_timestamp() AND p.status='pending'""",(oid,user["id"])).fetchone()
     if not intent or not payos_ready(): raise HTTPException(409,"Đơn không còn chờ thanh toán")
-    if intent.get("checkout_url"): return {"checkout_url":intent["checkout_url"]}
-    try:
-        r=httpx.get("https://api-merchant.payos.vn/v2/payment-requests/"+str(intent["code"]),headers={"x-client-id":os.environ["PAYOS_CLIENT_ID"],"x-api-key":os.environ["PAYOS_API_KEY"]},timeout=10)
-        r.raise_for_status(); data=r.json()
-        link=data.get("data",{}).get("checkoutUrl")
-        if data.get("code")=="00" and link and urlsplit(link).scheme=="https" and urlsplit(link).hostname=="pay.payos.vn": return {"checkout_url":link}
-    except (httpx.HTTPError,ValueError): pass
     return {"checkout_url":payment_link(intent)}
