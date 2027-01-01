@@ -223,3 +223,13 @@ body.benly-v38{--header-height:62px;--topline-height:23px;--heading-font:Cambria
 .stock-tag.reserved{background:#f4dcac;color:#553919;border:1px solid #b68a46;font-weight:650;max-width:calc(100% - 16px);white-space:normal;line-height:1.35;text-align:left;border-radius:8px;font-size:clamp(10px,1vw,13px)}
 .detail-stock .stock-tag{position:static;display:inline-block;max-width:100%}
 .cart-reserved{font-size:.83rem;color:#725122;font-weight:600}
+
+/* Account receipt cards, retaining the existing BENLY surface. */
+.customer-order{border:1px solid rgba(35,57,70,.22);border-radius:10px;padding:12px;margin:10px 0;background:rgba(255,252,239,.55);overflow-wrap:anywhere}
+.customer-order summary{font-weight:700;cursor:pointer}
+.customer-order p{font-size:.9rem;margin:.4rem 0}
+.order-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.order-actions button{flex:1 1 130px}
+#verificationState{font-size:.9rem;margin:6px 0}
+#resetForm{display:grid;gap:12px}
+#resetForm[hidden]{display:none}

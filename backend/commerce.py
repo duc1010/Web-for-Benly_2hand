@@ -5,6 +5,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, Depends
 from pydantic import BaseModel, Field
 from backend.db import connect
+from backend.mailer import order_mail,mail_ready
 
 router=APIRouter(prefix="/api/v4")
 COOKIE="benly_session"
@@ -19,7 +20,7 @@ def account(request:Request):
     token=request.cookies.get(COOKIE,"")
     if not token: raise HTTPException(401,"Vui lòng đăng nhập")
     with connect() as c:
-        row=c.execute("SELECT a.id,a.email,a.name FROM customer_accounts a JOIN customer_sessions s ON s.customer_id=a.id WHERE s.token_hash=%s AND s.expires_at>now()", (digest(token),)).fetchone()
+        row=c.execute("SELECT a.id,a.email,a.name,a.email_verified_at FROM customer_accounts a JOIN customer_sessions s ON s.customer_id=a.id WHERE s.token_hash=%s AND s.expires_at>now()", (digest(token),)).fetchone()
     if not row: raise HTTPException(401,"Phiên đăng nhập đã hết hạn")
     return row
 class Credentials(BaseModel):
@@ -65,7 +66,7 @@ def logout(request:Request,response:Response):
 def me(user=Depends(account)):
     with connect() as c:
         address=c.execute("SELECT recipient,phone,province_id,province_name,ward_code,ward_name,street FROM customer_addresses WHERE customer_id=%s",(user["id"],)).fetchone()
-    return {"name":user["name"],"email":user["email"],"address":address}
+    return {"name":user["name"],"email":user["email"],"address":address,"email_verified":bool(user["email_verified_at"]),"email_required":config_on("BENLY_REQUIRE_VERIFIED_EMAIL"),"mail_enabled":mail_ready()}
 def ghn_master(path,params=None):
     token=os.getenv("GHN_TOKEN","")
     if not token: raise HTTPException(503,"Chưa cấu hình dữ liệu địa chỉ GHN")
@@ -203,6 +204,7 @@ def payment_options(user=Depends(account)):
     with connect() as c: return {"qr":payos_ready(),"wallet":config_on("BENLY_TOPUP_ENABLED") and payos_ready(),"balance":balance(c,user["id"])}
 @router.post("/checkout",dependencies=[Depends(same_origin)])
 def checkout(data:Checkout,user=Depends(account)):
+    if config_on("BENLY_REQUIRE_VERIFIED_EMAIL") and not user["email_verified_at"]: raise HTTPException(403,"Xác thực email trước khi thanh toán")
     ids=sorted(set(data.product_ids))
     if len(ids)!=len(data.product_ids): raise HTTPException(422,"Sản phẩm trùng")
     if data.method=="qr" and not payos_ready(): raise HTTPException(503,"QR chưa cấu hình")
@@ -249,10 +251,13 @@ def checkout(data:Checkout,user=Depends(account)):
             c.execute("INSERT INTO wallet_ledger(customer_id,amount,reference) VALUES(%s,%s,%s)",(user["id"],-amount,"order:"+str(oid)))
             if not confirm_order(c,oid): raise HTTPException(409,"Lỗi giữ hàng")
             c.execute("UPDATE orders SET payment_status='paid' WHERE id=%s",(oid,))
+            order_mail(c,oid,"paid")
     return {"id":oid,"amount":amount,"shipping_fee":fee,"reserve_until":order["reserve_until"],"checkout_url":payment_link(intent) if intent else None}
 @router.get("/orders")
 def customer_orders(user=Depends(account)):
-    with connect() as c: return c.execute("SELECT id,status,payment_method,payment_status,amount,shipping_fee,created_at,reserve_until,tracking_code,shipment_status,shipment_expected_at,packed_at FROM orders WHERE customer_id=%s ORDER BY created_at DESC LIMIT 100",(user["id"],)).fetchall()
+    with connect() as c: return c.execute("""SELECT o.id,o.status,o.payment_method,o.payment_status,o.amount,o.shipping_fee,o.created_at,o.reserve_until,o.tracking_code,o.shipment_status,o.shipment_expected_at,o.packed_at,
+        o.address_snapshot,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',p.name,'id',i.product_id,'price',i.price) ORDER BY p.name) FROM order_items i JOIN products p ON p.id=i.product_id WHERE i.order_id=o.id),'[]'::jsonb) AS items
+        FROM orders o WHERE o.customer_id=%s ORDER BY o.created_at DESC LIMIT 100""",(user["id"],)).fetchall()
 class Topup(BaseModel):
     amount:int=Field(ge=10000,le=2000000)
 @router.post("/topup",dependencies=[Depends(same_origin)])
@@ -296,6 +301,7 @@ def apply_provider_state(c,intent,data):
             if not order or order["status"]!="pending" or not confirm_order(c,intent["order_id"]):
                 set_review(c,intent,"Đã nhận tiền nhưng tồn kho hoặc đơn hàng không còn hợp lệ");return "review"
             c.execute("UPDATE orders SET payment_status='paid' WHERE id=%s",(intent["order_id"],))
+            order_mail(c,intent["order_id"],"paid")
         c.execute("UPDATE payment_intents SET status='paid',paid_at=now() WHERE code=%s",(code,))
     elif result=="expired":
         if intent["order_id"]: release_order(c,intent["order_id"])
@@ -418,6 +424,7 @@ def shipment_tick():
                 if result.get("cod_amount",0)!=0 or (result.get("client_order_code") and result["client_order_code"]!=str(row["id"])): raise ValueError()
                 fee=result.get("total_fee"); expected=result.get("expected_delivery_time") or result.get("leadtime")
                 c.execute("UPDATE orders SET tracking_code=%s,shipment_status=%s,shipment_error=NULL,shipment_actual_fee=%s,shipment_expected_at=%s WHERE id=%s",(code,result.get("status") or "created",fee if type(fee) is int else None,str(expected) if expected else None,row["id"]))
+                order_mail(c,row["id"],"shipment")
             except (HTTPException,ValueError,KeyError):
                 c.execute("UPDATE orders SET shipment_status='retry_required',shipment_error='Chưa tạo hoặc chưa xác minh được vận đơn GHN' WHERE id=%s",(row["id"],))
                 log.warning("GHN retry required: %s",row["id"])

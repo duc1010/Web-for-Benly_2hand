@@ -14,6 +14,8 @@ from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
 from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin, shipping_label
+from backend.account_extra import router as account_router
+from backend.mailer import mail_tick,mail_ready
 from backend.ai import suggest,preserve_history
 from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group, catalog_facts
 from backend.parser import extract, sold_heading_name, catalog_measurements
@@ -43,6 +45,7 @@ async def lifespan(app):
             stop.wait(interval)
     threading.Thread(target=commerce_worker,args=(expire_reservations,2),daemon=True).start()
     threading.Thread(target=commerce_worker,args=(shipment_tick,30),daemon=True).start()
+    threading.Thread(target=commerce_worker,args=(mail_tick,15),daemon=True).start()
     try:yield
     finally:stop.set()
 
@@ -67,6 +70,7 @@ def admin(request:Request,credentials:HTTPBasicCredentials=Depends(security)):
         raise HTTPException(401,"Invalid admin credentials",headers={"WWW-Authenticate":"Basic"})
 
 app.include_router(commerce_router)
+app.include_router(account_router)
 app.include_router(admin_v31,dependencies=[Depends(admin)])
 app.include_router(instagram_router,dependencies=[Depends(admin)])
 

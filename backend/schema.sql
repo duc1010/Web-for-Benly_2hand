@@ -121,3 +121,19 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_error text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_expected_at text;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_actual_fee integer;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS packed_at timestamptz;
+
+-- V4.9.3: account verification, reset links and durable notifications.
+ALTER TABLE customer_accounts ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
+CREATE TABLE IF NOT EXISTS account_tokens (
+ token_hash text PRIMARY KEY, customer_id uuid NOT NULL REFERENCES customer_accounts(id),
+ purpose text NOT NULL CHECK(purpose IN ('verify','reset')), expires_at timestamptz NOT NULL,
+ used_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS account_tokens_customer_idx ON account_tokens(customer_id,purpose);
+CREATE TABLE IF NOT EXISTS mail_outbox (
+ id bigserial PRIMARY KEY, dedupe_key text UNIQUE NOT NULL, recipient text NOT NULL,
+ subject text NOT NULL, body text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ sent_at timestamptz, attempts integer NOT NULL DEFAULT 0,
+ next_attempt_at timestamptz NOT NULL DEFAULT now(), last_error text
+);
+CREATE INDEX IF NOT EXISTS mail_outbox_pending ON mail_outbox(next_attempt_at) WHERE sent_at IS NULL;
