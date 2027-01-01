@@ -20,6 +20,10 @@ services:
       POSTGRES_USER: benly
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      BENLY_PUBLIC_URL: ${BENLY_PUBLIC_URL:-}
+      BENLY_SECURE_COOKIE: ${BENLY_SECURE_COOKIE:-false}
+      GHN_TOKEN: ${GHN_TOKEN:-}
+      GHN_BASE: ${GHN_BASE:-https://online-gateway.ghn.vn/shiip/public-api}
       MEDIA_ROOT: /data/media
       IMPORT_ROOT: /imports
       IG_ACCESS_TOKEN: ${IG_ACCESS_TOKEN:-}

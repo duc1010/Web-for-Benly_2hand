@@ -67,3 +67,9 @@ ALTER TABLE ig_links ADD COLUMN IF NOT EXISTS media_signature text NOT NULL DEFA
 
 ALTER TABLE products ADD COLUMN IF NOT EXISTS vision_suggestion jsonb;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS vision_verified jsonb;
+
+-- V4.2: additive account tables, existing products and orders unchanged.
+CREATE TABLE IF NOT EXISTS customer_accounts(id uuid PRIMARY KEY,email text UNIQUE NOT NULL,name text NOT NULL,salt text NOT NULL,password_hash text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS customer_sessions(token_hash text PRIMARY KEY,customer_id uuid NOT NULL REFERENCES customer_accounts(id),expires_at timestamptz NOT NULL);
+CREATE INDEX IF NOT EXISTS customer_sessions_expiry ON customer_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS customer_addresses(customer_id uuid PRIMARY KEY REFERENCES customer_accounts(id),recipient text NOT NULL,phone text NOT NULL,province_id text NOT NULL,province_name text NOT NULL,ward_code text NOT NULL,ward_name text NOT NULL,street text NOT NULL);

@@ -12,6 +12,7 @@ from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
+from backend.commerce import router as commerce_router
 from backend.ai import suggest,preserve_history
 from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group, catalog_facts
 from backend.parser import extract, sold_heading_name, catalog_measurements
@@ -46,6 +47,7 @@ def admin(credentials:HTTPBasicCredentials=Depends(security)):
     if not (good_user and good_password):
         raise HTTPException(401,"Invalid admin credentials",headers={"WWW-Authenticate":"Basic"})
 
+app.include_router(commerce_router)
 app.include_router(admin_v31,dependencies=[Depends(admin)])
 app.include_router(instagram_router,dependencies=[Depends(admin)])
 
