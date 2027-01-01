@@ -45,3 +45,6 @@ Chạy test helper không tạo giao dịch: `docker compose -p benly_v3 exec we
 - Giữ nguyên nền denim và canvas, không sửa tài sản ảnh hoặc dữ liệu. Không còn mục/trang Đã bán riêng; liên kết cũ #sold chuyển tới cửa hàng còn hàng. Các thẻ đã bán vẫn hiện trong mục nổi bật, chi tiết và yêu thích; không cho mua.
 - Mục nổi bật giá trên 300.000đ, chọn theo giá cao nhất, giữ tối đa một phần ba mỗi trạng thái nếu đủ, sau đó bổ sung món giá cao; sắp giá giảm dần. 18 thẻ ban đầu desktop, 12 trên mobile, có nút thêm 12.
 - Cửa hàng có banner nhỏ, thanh tìm kiếm, sắp xếp, loại áo/quần, số kết quả và bộ lọc chi tiết đóng mặc định. Lưới 6/5/4/3/2 cột theo độ rộng màn hình.
+
+## V4.8.1 — lọc theo tình trạng và loại sản phẩm
+- Bộ lọc trạng thái Tất cả / Còn hàng / Đã bán, độc lập với loại Tất cả / Áo / Quần. Mặc định Còn hàng, trong Tất cả ưu tiên hàng còn mua được nếu đang sắp xếp mặc định; khi chọn giá thì sắp xếp theo giá trên toàn bộ kết quả. Nhãn Đã bán vẫn hiện, không cho thêm giỏ. Không mở lại menu Đã bán riêng. Phân loại áo/quần ưu tiên số đo, sau đó từ khóa rõ ràng trong tên/danh mục; không đoán món mơ hồ.

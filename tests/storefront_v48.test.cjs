@@ -16,8 +16,18 @@ const sample=Array.from({length:40},(_,i)=>({id:'id'+i,name:'P'+i,status:i%2?'so
 context.fixture=sample;vm.runInContext('inventory=fixture;catalogReady=true;render()',context);
 assert.equal((nodes.get('homeProducts').innerHTML.match(/class="product"/g)||[]).length,18);
 assert(nodes.get('homeProducts').innerHTML.includes('stock-tag sold'));
+assert(nodes.get('products').innerHTML.includes('stock-tag sold')); // legacy #sold now selects the sold filter, not a separate page
+vm.runInContext("stock='available';syncFilters();render()",context);
 assert(!nodes.get('products').innerHTML.includes('stock-tag sold'));
 assert.equal(nodes.get('resultCount').textContent,'20 sản phẩm');
+vm.runInContext("stock='all';syncFilters();render()",context);
+assert.equal(nodes.get('resultCount').textContent,'40 sản phẩm');
+assert(nodes.get('products').innerHTML.includes('stock-tag sold'));
+assert(nodes.get('products').innerHTML.indexOf('Còn hàng')<nodes.get('products').innerHTML.indexOf('Đã bán'));
+vm.runInContext("stock='sold';garment='pants';syncFilters();render()",context);
+assert.equal(nodes.get('resultCount').textContent,'20 sản phẩm');
+assert(!nodes.get('products').innerHTML.includes('data-add='));
+vm.runInContext("stock='available';garment='';syncFilters();render()",context);
 nodes.get('featuredMore').onclick();
 assert.equal((nodes.get('homeProducts').innerHTML.match(/class="product"/g)||[]).length,30);
 nodes.get('filterToggle').onclick();assert.equal(nodes.get('filterPanel').hidden,false);
@@ -25,4 +35,6 @@ nodes.get('filterDone').onclick();assert.equal(nodes.get('filterPanel').hidden,t
 nodes.get('priceMin').value='650000';vm.runInContext('render()',context);
 assert.equal(nodes.get('resultCount').textContent,'5 sản phẩm');
 assert.equal(nodes.get('filterBadge').textContent,1);
-console.log('BENLY V4.8 storefront DOM harness: PASS');
+assert.equal(vm.runInContext("garmentType({name:'DENIM JACKET',category:'Jeans',measurements:{}})",context),'top');
+assert.equal(vm.runInContext("garmentType({name:'CARGO JEANS',category:'Jeans',measurements:{}})",context),'pants');
+console.log('BENLY V4.8.1 independent stock and garment filters: PASS');
