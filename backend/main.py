@@ -1,5 +1,6 @@
 import logging
-import os
+import os, ipaddress
+from urllib.parse import urlsplit
 import secrets
 import threading
 from pathlib import Path
@@ -7,13 +8,15 @@ from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import uuid4,UUID
 from fastapi import FastAPI,Depends,HTTPException,Query,Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse,JSONResponse
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
-from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin, shipping_label, reconcile_payment, release_order
+from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin, shipping_label, reconcile_payment, release_order, accepting_orders, payos_ready
 from backend.account_extra import router as account_router
 from backend.mailer import mail_tick,mail_ready
 from backend.ai import suggest,preserve_history
@@ -33,6 +36,14 @@ async def lifespan(app):
     password=os.environ.get("ADMIN_PASSWORD","")
     if len(password)<12 or password.startswith("CHANGE_ME"):
         raise RuntimeError("Set a strong ADMIN_PASSWORD in .env (at least 12 characters)")
+    if config_on("BENLY_PRODUCTION"):
+        origin=urlsplit(os.getenv("BENLY_PUBLIC_URL",""))
+        if origin.scheme!="https" or not origin.hostname or origin.path not in ("","/") or origin.query or origin.fragment or origin.username or origin.password:
+            raise RuntimeError("Production requires BENLY_PUBLIC_URL=https://your-domain")
+        if not config_on("BENLY_SECURE_COOKIE"):raise RuntimeError("Production requires secure cookies")
+        if not admin_networks():raise RuntimeError("Production requires BENLY_ADMIN_CIDRS")
+        if accepting_orders() and (not payos_ready() or not config_on("GHN_ENABLED") or not os.getenv("GHN_TOKEN") or not os.getenv("GHN_SHOP_ID") or not mail_ready() or not config_on("BENLY_REQUIRE_VERIFIED_EMAIL")):
+            raise RuntimeError("Production checkout requires payOS, GHN, SMTP and verified email")
     init_db()
     recover_interrupted()
     stop=threading.Event()
@@ -49,14 +60,35 @@ async def lifespan(app):
     try:yield
     finally:stop.set()
 
-app=FastAPI(title="BENLY V4.6 commerce",lifespan=lifespan)
+def admin_networks():
+    return [ipaddress.ip_network(n.strip(),strict=False) for n in os.getenv("BENLY_ADMIN_CIDRS","").split(",") if n.strip()]
+production=config_on("BENLY_PRODUCTION")
+app=FastAPI(title="BENLY V4.9.5 commerce",lifespan=lifespan,docs_url=None if production else "/docs",redoc_url=None if production else "/redoc",openapi_url=None if production else "/openapi.json")
+app.add_middleware(GZipMiddleware,minimum_size=1024)
+if production:
+    public_host=urlsplit(os.getenv("BENLY_PUBLIC_URL","")).hostname or "invalid"
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=[public_host,"localhost","127.0.0.1"])
+def is_admin_path(path):
+    return path in ("/admin","/admin.html","/v3-admin.html","/v3-admin.js","/v31-admin.css") or path.startswith("/api/admin")
+
 
 @app.middleware("http")
 async def security_headers(request:Request,call_next):
+    if production and is_admin_path(request.url.path):
+        try: allowed=any(ipaddress.ip_address(request.client.host) in network for network in admin_networks())
+        except (ValueError,AttributeError): allowed=False
+        if not allowed:return JSONResponse({"detail":"Not found"},status_code=404)
+    length=request.headers.get("content-length")
+    max_body=16_000_000 if request.url.path=="/api/v4/try-on" else 256_000
+    if length and (not length.isdigit() or int(length)>max_body):return JSONResponse({"detail":"Yêu cầu quá lớn"},status_code=413)
     response=await call_next(request)
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["Referrer-Policy"]="same-origin"
     response.headers["X-Frame-Options"]="DENY"
+    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+    response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
+    if production: response.headers["Strict-Transport-Security"]="max-age=31536000"
+    if is_admin_path(request.url.path): response.headers["Cache-Control"]="no-store"
     if request.url.path.startswith("/api/"): response.headers["Cache-Control"]="no-store"
     return response
 
@@ -104,12 +136,11 @@ def health():
 def public_product(p):
     images=local_images(p,MEDIA)
     name=sold_heading_name(p["name"]) if p["status"]=="sold" else p["name"]
-    caption=p["caption"]
-    if p["status"]=="sold":
-        caption="\n".join(sold_heading_name(line) if i<2 else line for i,line in enumerate(caption.splitlines()))
+    # Keep raw captions private; they may contain customer contact details.
+    caption=""
     return {"id":p["id"],"name":name,"category":p["category"],"price":p["price"],
             "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],"reserve_until":p.get("reserve_until"),
-            "image":images[0] if images else "", "images":images,"media":p["media"],
+            "image":images[0] if images else "", "images":images,
             "measurements":catalog_measurements(p),"condition":p["condition"],"material":p["material"],
             "caption":caption,**catalog_facts(p),"note":"Số đo được giữ theo cách ghi của shop."}
 
@@ -317,6 +348,7 @@ def admin_resolve(code:int,data:PaymentResolution):
         if data.action=="no_money_release":
             if p["status"] not in ("pending","review") or (p["received_amount"] or 0)>0 or not order or order["status"]!="pending":
                 raise HTTPException(409,"Không thể mở bán lại nếu đã nhận hoặc có dấu hiệu nhận tiền")
+            if c.execute("SELECT 1 FROM payment_events WHERE payment_code=%s AND amount>0 LIMIT 1",(code,)).fetchone():raise HTTPException(409,"Đã có thông báo giao dịch; phải đối soát hoặc hoàn tiền")
             if order["reserve_until"] is None or c.execute("SELECT %s>now() AS active",(order["reserve_until"],)).fetchone()["active"]:
                 raise HTTPException(409,"Phiên thanh toán vẫn còn hiệu lực")
             release_order(c,p["order_id"])
@@ -362,3 +394,10 @@ def label(oid:UUID):
         row=c.execute("SELECT tracking_code FROM orders WHERE id=%s AND payment_status='paid'",(oid,)).fetchone()
     if not row or not row["tracking_code"]: raise HTTPException(409,"Chưa có mã vận đơn GHN")
     return {"url":shipping_label(row["tracking_code"])}
+
+@app.get("/api/admin/readiness",dependencies=[Depends(admin)])
+def readiness():
+    with connect() as c:
+        pending=c.execute("SELECT count(*) AS n FROM payment_intents WHERE status='review' OR payment_error IS NOT NULL AND status='pending'").fetchone()["n"]
+        held=c.execute("SELECT count(*) AS n FROM orders WHERE status='pending' AND reserve_until<=now()").fetchone()["n"]
+    return {"version":"4.9.5","production":production,"checkout_enabled":accepting_orders(),"payos_configured":payos_ready(),"ghn_configured":bool(config_on("GHN_ENABLED") and os.getenv("GHN_TOKEN") and os.getenv("GHN_SHOP_ID")),"smtp_configured":mail_ready(),"secure_cookie":config_on("BENLY_SECURE_COOKIE"),"email_required":config_on("BENLY_REQUIRE_VERIFIED_EMAIL"),"instagram_configured":bool(os.getenv("IG_ACCESS_TOKEN")),"try_on_enabled":config_on("BENLY_VTO_ENABLED"),"overdue_reservations":held,"payments_attention":pending}

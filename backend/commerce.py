@@ -67,7 +67,13 @@ def me(user=Depends(account)):
     with connect() as c:
         address=c.execute("SELECT recipient,phone,province_id,province_name,ward_code,ward_name,street FROM customer_addresses WHERE customer_id=%s",(user["id"],)).fetchone()
     return {"name":user["name"],"email":user["email"],"address":address,"email_verified":bool(user["email_verified_at"]),"email_required":config_on("BENLY_REQUIRE_VERIFIED_EMAIL"),"mail_enabled":mail_ready()}
+from functools import lru_cache
+@lru_cache(maxsize=256)
+def cached_ghn_master(path,params_tuple,bucket):
+    return fetch_ghn_master(path,dict(params_tuple))
 def ghn_master(path,params=None):
+    return cached_ghn_master(path,tuple(sorted((params or {}).items())),int(time.time()//300))
+def fetch_ghn_master(path,params=None):
     token=os.getenv("GHN_TOKEN","")
     if not token: raise HTTPException(503,"Chưa cấu hình dữ liệu địa chỉ GHN")
     try:
@@ -110,6 +116,9 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from typing import Literal
 def config_on(key): return os.getenv(key,"false").lower()=="true"
+def accepting_orders():
+    # Keep webhook/reconciliation active while blocking new charges.
+    return (os.getenv("BENLY_CHECKOUT_ENABLED") or ("false" if config_on("BENLY_PRODUCTION") else "true")).lower()=="true"
 def payos_ready():
     return all(os.getenv(k) for k in ("PAYOS_CLIENT_ID","PAYOS_API_KEY","PAYOS_CHECKSUM_KEY","BENLY_PUBLIC_URL"))
 def signature(data):
@@ -201,9 +210,11 @@ class Checkout(BaseModel):
     expected_amount:int=Field(gt=0)
 @router.get("/payment-options")
 def payment_options(user=Depends(account)):
-    with connect() as c: return {"qr":payos_ready(),"wallet":config_on("BENLY_TOPUP_ENABLED") and payos_ready(),"balance":balance(c,user["id"])}
+    with connect() as c: return {"qr":accepting_orders() and payos_ready(),"wallet":accepting_orders() and config_on("BENLY_TOPUP_ENABLED") and payos_ready(),"balance":balance(c,user["id"])}
 @router.post("/checkout",dependencies=[Depends(same_origin)])
-def checkout(data:Checkout,user=Depends(account)):
+def checkout(data:Checkout,request:Request,user=Depends(account)):
+    if not accepting_orders():raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
+    auth_limit(request,"checkout",30)
     if config_on("BENLY_REQUIRE_VERIFIED_EMAIL") and not user["email_verified_at"]: raise HTTPException(403,"Xác thực email trước khi thanh toán")
     ids=sorted(set(data.product_ids))
     if len(ids)!=len(data.product_ids): raise HTTPException(422,"Sản phẩm trùng")
@@ -261,7 +272,9 @@ def customer_orders(user=Depends(account)):
 class Topup(BaseModel):
     amount:int=Field(ge=10000,le=2000000)
 @router.post("/topup",dependencies=[Depends(same_origin)])
-def topup(data:Topup,user=Depends(account)):
+def topup(data:Topup,request:Request,user=Depends(account)):
+    if not accepting_orders():raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
+    auth_limit(request,"topup",10)
     if not config_on("BENLY_TOPUP_ENABLED") or not payos_ready(): raise HTTPException(403,"Nạp tiền chưa được kích hoạt")
     with connect() as c: intent=create_intent(c,user["id"],data.amount,"topup")
     return {"checkout_url":payment_link(intent)}
@@ -390,7 +403,9 @@ def ghn_call(action,payload,method="POST"):
 class Quote(BaseModel):
     product_ids:list[str]=Field(min_length=1,max_length=30)
 @router.post("/quote",dependencies=[Depends(same_origin)])
-def quote(data:Quote,user=Depends(account)):
+def quote(data:Quote,request:Request,user=Depends(account)):
+    if not accepting_orders():raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
+    auth_limit(request,"quote",90)
     with connect() as c:
         a=c.execute("SELECT * FROM customer_addresses WHERE customer_id=%s",(user["id"],)).fetchone()
         if not a: raise HTTPException(422,"Vui lòng lưu địa chỉ giao hàng")

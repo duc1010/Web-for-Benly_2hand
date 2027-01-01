@@ -22,6 +22,10 @@ services:
       POSTGRES_USER: benly
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      BENLY_PRODUCTION: ${BENLY_PRODUCTION:-false}
+      BENLY_CHECKOUT_ENABLED: ${BENLY_CHECKOUT_ENABLED:-}
+      BENLY_ADMIN_CIDRS: ${BENLY_ADMIN_CIDRS:-}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
       BENLY_PUBLIC_URL: ${BENLY_PUBLIC_URL:-}
       BENLY_SECURE_COOKIE: ${BENLY_SECURE_COOKIE:-false}
       GHN_TOKEN: ${GHN_TOKEN:-}
@@ -59,6 +63,12 @@ services:
       IG_SYNC_MINUTES: ${IG_SYNC_MINUTES:-30}
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:4b}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 20s
     ports:
       - "127.0.0.1:${BENLY_PORT:-8001}:8000"
     volumes:

@@ -233,3 +233,13 @@ body.benly-v38{--header-height:62px;--topline-height:23px;--heading-font:Cambria
 #verificationState{font-size:.9rem;margin:6px 0}
 #resetForm{display:grid;gap:12px}
 #resetForm[hidden]{display:none}
+
+/* Mobile polish without changing the denim textures or photography. */
+@media(max-width:640px){
+ .stock-tag.reserved{font-size:11px;line-height:1.25;max-width:calc(100% - 12px);padding:5px 7px;top:6px;left:6px}
+ .customer-order{padding:10px}.customer-order p{font-size:.85rem}
+ .order-actions button,#verifyEmail,#forgotPassword{min-height:44px}
+ dialog{max-width:calc(100vw - 20px);max-height:calc(100dvh - 24px);overflow:auto}
+ #checkout{min-height:48px}
+ #cartItems .cart-row{min-width:0;overflow-wrap:anywhere}
+}
