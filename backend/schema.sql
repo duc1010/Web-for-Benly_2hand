@@ -137,3 +137,12 @@ CREATE TABLE IF NOT EXISTS mail_outbox (
  next_attempt_at timestamptz NOT NULL DEFAULT now(), last_error text
 );
 CREATE INDEX IF NOT EXISTS mail_outbox_pending ON mail_outbox(next_attempt_at) WHERE sent_at IS NULL;
+
+-- V4.9.4: immutable operator resolution log; no automatic fund movement.
+CREATE TABLE IF NOT EXISTS payment_actions (
+ id bigserial PRIMARY KEY, payment_code bigint NOT NULL REFERENCES payment_intents(code),
+ action text NOT NULL, operator text NOT NULL DEFAULT 'admin',
+ reference text NOT NULL, note text NOT NULL, amount bigint,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS payment_refund_reference_unique ON payment_actions(reference) WHERE action='refund_recorded';

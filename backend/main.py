@@ -13,7 +13,7 @@ from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
-from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin, shipping_label
+from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin, shipping_label, reconcile_payment, release_order
 from backend.account_extra import router as account_router
 from backend.mailer import mail_tick,mail_ready
 from backend.ai import suggest,preserve_history
@@ -279,8 +279,63 @@ def commerce_summary():
     with connect() as c:
         return {"accounts":c.execute("SELECT count(*) AS n FROM customer_accounts").fetchone()["n"],
                 "wallet_balance":c.execute("SELECT COALESCE(sum(amount),0) AS n FROM wallet_ledger").fetchone()["n"],
-                "payments":c.execute("SELECT code,kind,amount,status,order_id,created_at FROM payment_intents ORDER BY created_at DESC LIMIT 100").fetchall(),
-                "shipment_retry":c.execute("SELECT count(*) AS n FROM orders WHERE shipment_status='retry_required'").fetchone()["n"]}
+                "paid_orders":c.execute("SELECT count(*) AS n,COALESCE(sum(amount),0) AS amount FROM orders WHERE payment_status='paid' AND status='confirmed'").fetchone(),
+                "payment_review":c.execute("SELECT count(*) AS n FROM payment_intents WHERE status='review' OR (status='pending' AND payment_error IS NOT NULL)").fetchone()["n"],
+                "payments":c.execute("""SELECT p.code,p.kind,p.amount,p.status,p.order_id,p.created_at,p.paid_at,p.provider_link_id,p.provider_status,p.received_amount,p.payment_error,p.provider_checked_at,o.reserve_until
+                   FROM payment_intents p LEFT JOIN orders o ON o.id=p.order_id
+                   ORDER BY CASE WHEN p.status='review' OR (p.status='pending' AND p.payment_error IS NOT NULL) THEN 0 ELSE 1 END,p.created_at DESC LIMIT 100""").fetchall(),
+                "shipment_retry":c.execute("SELECT count(*) AS n FROM orders WHERE shipment_status='retry_required' OR shipment_error IS NOT NULL").fetchone()["n"],
+                "mail_retry":c.execute("SELECT count(*) AS n FROM mail_outbox WHERE sent_at IS NULL AND attempts>0").fetchone()["n"]}
+
+class PaymentResolution(BaseModel):
+    action:Literal["no_money_release","refund_recorded"]
+    reference:str=Field(min_length=4,max_length=160)
+    note:str=Field(min_length=10,max_length=800)
+    amount:int|None=Field(default=None,gt=0)
+
+@app.get("/api/admin/payments/{code}/audit",dependencies=[Depends(admin)])
+def payment_audit(code:int):
+    with connect() as c:
+        return {"events":c.execute("SELECT reference,amount,provider_link_id,created_at FROM payment_events WHERE payment_code=%s ORDER BY created_at DESC",(code,)).fetchall(),
+                "actions":c.execute("SELECT action,reference,note,amount,created_at FROM payment_actions WHERE payment_code=%s ORDER BY created_at DESC",(code,)).fetchall()}
+
+@app.post("/api/admin/payments/{code}/reconcile",dependencies=[Depends(admin)])
+def admin_reconcile(code:int):
+    reconcile_payment(code)
+    return {"ok":True}
+
+@app.post("/api/admin/payments/{code}/resolve",dependencies=[Depends(admin)])
+def admin_resolve(code:int,data:PaymentResolution):
+    # Explicit operator attestation after checking payOS and bank statement.
+    # This endpoint records reality only; it never initiates a bank transfer.
+    with connect() as c:
+        p=c.execute("SELECT * FROM payment_intents WHERE code=%s FOR UPDATE",(code,)).fetchone()
+        if not p:raise HTTPException(404,"Không tìm thấy giao dịch")
+        if p["status"]=="refunded":raise HTTPException(409,"Đã ghi nhận hoàn tiền")
+        if p["kind"]!="order":raise HTTPException(409,"Giao dịch số dư cần đối soát riêng")
+        order=c.execute("SELECT * FROM orders WHERE id=%s FOR UPDATE",(p["order_id"],)).fetchone()
+        if data.action=="no_money_release":
+            if p["status"] not in ("pending","review") or (p["received_amount"] or 0)>0 or not order or order["status"]!="pending":
+                raise HTTPException(409,"Không thể mở bán lại nếu đã nhận hoặc có dấu hiệu nhận tiền")
+            if order["reserve_until"] is None or c.execute("SELECT %s>now() AS active",(order["reserve_until"],)).fetchone()["active"]:
+                raise HTTPException(409,"Phiên thanh toán vẫn còn hiệu lực")
+            release_order(c,p["order_id"])
+            c.execute("UPDATE payment_intents SET status='expired',payment_error=NULL WHERE code=%s",(code,))
+        else:
+            if p["status"] not in ("paid","review") or not data.amount: raise HTTPException(409,"Chỉ ghi nhận khoản tiền thực tế đã hoàn")
+            # Require the whole observed amount for this full-refund workflow.
+            expected=p["received_amount"] or (p["amount"] if p["status"]=="paid" else None)
+            if expected is None or expected<=0 or data.amount!=expected:raise HTTPException(409,"Số tiền hoàn phải bằng số tiền thực nhận đã đối soát")
+            if order and order["tracking_code"] and order["shipment_status"] not in ("cancel","returned","lost","damage","delivered"):
+                raise HTTPException(409,"Xử lý vận đơn trên GHN trước khi ghi nhận hoàn tiền")
+            if c.execute("SELECT 1 FROM payment_actions WHERE reference=%s AND action='refund_recorded'",(data.reference.strip(),)).fetchone():raise HTTPException(409,"Mã giao dịch hoàn tiền đã dùng")
+            if order and order["status"]=="pending":release_order(c,p["order_id"])
+            c.execute("UPDATE orders SET status='cancelled',payment_status='refunded' WHERE id=%s",(p["order_id"],))
+            c.execute("UPDATE payment_intents SET status='refunded',payment_error=NULL WHERE code=%s",(code,))
+            # Confirmed SOLD products are NOT reopened: inspect returned garment first.
+        c.execute("INSERT INTO payment_actions(payment_code,action,reference,note,amount) VALUES(%s,%s,%s,%s,%s)",(code,data.action,data.reference.strip(),data.note.strip(),data.amount))
+    return {"ok":True}
+
 @app.get("/api/admin/customer-accounts",dependencies=[Depends(admin)])
 def registered_customers(limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
     with connect() as c:
