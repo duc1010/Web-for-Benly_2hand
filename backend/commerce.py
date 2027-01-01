@@ -117,6 +117,7 @@ def signature(data):
     raw="&".join(f"{k}={value(data[k])}" for k in sorted(data))
     return hmac.new(os.environ["PAYOS_CHECKSUM_KEY"].encode(),raw.encode(),hashlib.sha256).hexdigest()
 def payment_link(intent):
+    if intent.get("checkout_url"): return intent["checkout_url"]
     if not payos_ready(): raise HTTPException(503,"Thanh toán QR chưa được cấu hình")
     url=os.environ["BENLY_PUBLIC_URL"].rstrip("/")
     payload={"orderCode":intent["code"],"amount":intent["amount"],"description":f"BENLY {intent['code']}"[:25],"returnUrl":url+"/#home","cancelUrl":url+"/#home"}
@@ -125,7 +126,10 @@ def payment_link(intent):
         r=httpx.post("https://api-merchant.payos.vn/v2/payment-requests",json=payload,headers={"x-client-id":os.environ["PAYOS_CLIENT_ID"],"x-api-key":os.environ["PAYOS_API_KEY"]},timeout=15)
         r.raise_for_status(); result=r.json()
         if result.get("code")!="00" or not result.get("data",{}).get("checkoutUrl"): raise ValueError()
-        return result["data"]["checkoutUrl"]
+        link=result["data"]["checkoutUrl"]
+        if urlsplit(link).scheme!="https" or urlsplit(link).hostname!="pay.payos.vn": raise ValueError()
+        with connect() as c: c.execute("UPDATE payment_intents SET checkout_url=%s WHERE code=%s",(link,intent["code"]))
+        return link
     except (httpx.HTTPError,ValueError,KeyError):
         raise HTTPException(503,"Chưa tạo được liên kết thanh toán; kiểm tra đơn hàng trước khi đặt lại")
 def create_intent(c,cid,amount,kind,oid=None):
@@ -134,8 +138,8 @@ def balance(c,cid):
     return c.execute("SELECT COALESCE(sum(amount),0) AS total FROM wallet_ledger WHERE customer_id=%s",(cid,)).fetchone()["total"]
 def confirm_order(c,oid):
     ids=[r["product_id"] for r in c.execute("SELECT product_id FROM order_items WHERE order_id=%s ORDER BY product_id",(oid,)).fetchall()]
-    rows=c.execute("SELECT id,status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
-    if not ids or len(rows)!=len(ids) or any(r["status"]!="reserved" for r in rows): return False
+    rows=c.execute("SELECT id,status,inferred_status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
+    if not ids or len(rows)!=len(ids) or any(r["status"]!="reserved" or r["inferred_status"]=="sold" for r in rows): return False
     c.execute("UPDATE products SET status='sold',updated_at=now() WHERE id=ANY(%s)",(ids,))
     c.execute("UPDATE orders SET status='confirmed' WHERE id=%s",(oid,))
     return True
@@ -356,10 +360,11 @@ def retry_payment(oid:UUID,user=Depends(account)):
     with connect() as c:
         intent=c.execute("""SELECT p.* FROM payment_intents p JOIN orders o ON o.id=p.order_id WHERE o.id=%s AND o.customer_id=%s AND o.status='pending' AND o.reserve_until>now() AND p.status='pending'""",(oid,user["id"])).fetchone()
     if not intent or not payos_ready(): raise HTTPException(409,"Đơn không còn chờ thanh toán")
+    if intent.get("checkout_url"): return {"checkout_url":intent["checkout_url"]}
     try:
         r=httpx.get("https://api-merchant.payos.vn/v2/payment-requests/"+str(intent["code"]),headers={"x-client-id":os.environ["PAYOS_CLIENT_ID"],"x-api-key":os.environ["PAYOS_API_KEY"]},timeout=10)
         r.raise_for_status(); data=r.json()
         link=data.get("data",{}).get("checkoutUrl")
-        if data.get("code")=="00" and link: return {"checkout_url":link}
+        if data.get("code")=="00" and link and urlsplit(link).scheme=="https" and urlsplit(link).hostname=="pay.payos.vn": return {"checkout_url":link}
     except (httpx.HTTPError,ValueError): pass
     return {"checkout_url":payment_link(intent)}

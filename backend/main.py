@@ -240,8 +240,9 @@ def change_order(oid:UUID,p:OrderState):
         if row["status"]!="pending":raise HTTPException(409,"Order already resolved")
         if row["payment_method"]!="cod":raise HTTPException(409,"Online payment order: reconcile via payment provider")
         ids=[x["product_id"] for x in c.execute("SELECT product_id FROM order_items WHERE order_id=%s ORDER BY product_id",(oid,)).fetchall()]
-        rows=c.execute("SELECT id,status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
+        rows=c.execute("SELECT id,status,inferred_status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
         if any(x["status"]!="reserved" for x in rows):raise HTTPException(409,"Reservation conflict")
+        if p.status=="confirmed" and any(x["inferred_status"]=="sold" for x in rows):raise HTTPException(409,"Instagram báo đã bán; kiểm tra đơn trước khi xác nhận")
         c.execute("UPDATE orders SET status=%s WHERE id=%s",(p.status,oid))
         c.execute("UPDATE products SET status=CASE WHEN %s OR inferred_status='sold' THEN 'sold' ELSE 'available' END,updated_at=now() WHERE id=ANY(%s)",(p.status=="confirmed",ids))
     return {"ok":True}

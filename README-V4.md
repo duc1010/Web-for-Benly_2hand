@@ -33,3 +33,5 @@ Không chạy down -v, volume rm hoặc docker system prune --volumes. Kiểm tr
 - VTO thử ảnh được phép, ảnh quá lớn, xóa ảnh, quota, lỗi AI; không đưa ra tư vấn size.
 - Admin phân quyền và ảnh ẩn, nhập/sync Instagram không ghi đè trạng thái giữ hàng, so sánh sản phẩm và media trước/sau.
 Chưa đủ điều kiện production nếu chưa chạy tất cả test tích hợp; không bật tiền thật hoặc tạo vận đơn thật chỉ để kiểm thử.
+
+Chạy test helper không tạo giao dịch: `docker compose -p benly_v3 exec web python -m unittest discover -s tests -p test_commerce_v4.py`. Các test này không thay thế kiểm thử DB và API staging.

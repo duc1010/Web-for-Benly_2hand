@@ -95,3 +95,6 @@ CREATE TABLE IF NOT EXISTS tryon_usage(id bigserial PRIMARY KEY,customer_id uuid
 CREATE INDEX IF NOT EXISTS tryon_customer_date ON tryon_usage(customer_id,created_at);
 
 CREATE TABLE IF NOT EXISTS auth_limits(key text PRIMARY KEY,window_start timestamptz NOT NULL,hits integer NOT NULL);
+
+ALTER TABLE payment_intents ADD COLUMN IF NOT EXISTS checkout_url text;
+CREATE INDEX IF NOT EXISTS products_media_v4_idx ON products USING gin(media jsonb_path_ops);
