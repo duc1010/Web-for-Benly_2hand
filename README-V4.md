@@ -40,3 +40,8 @@ Chạy test helper không tạo giao dịch: `docker compose -p benly_v3 exec we
 - Cửa hàng dùng nền sáng trơn, thanh điều hướng ngang, sản phẩm nổi bật đan xen còn hàng và SOLD (giá >300.000đ). Không sửa dữ liệu sản phẩm.
 - Bỏ COD khỏi checkout và từ chối endpoint đặt hàng COD cũ. GHN chỉ tạo vận đơn cho đơn QR/ví đã paid, cod_amount=0. Đơn COD cũ chỉ có thể hủy; không tự đổi hoặc xóa dữ liệu cũ.
 - Hiện báo giá tiền hàng + phí giao trước khi trả tiền; nếu payOS chưa cấu hình thì khóa nút mua và thông báo. Link thanh toán do payOS cung cấp; không tạo QR giả. Public URL vẫn cần HTTPS, tên miền/proxy, webhook, GHN và kiểm thử trước mở bán.
+
+## V4.8 — bố cục dễ mua hàng
+- Giữ nguyên nền denim và canvas, không sửa tài sản ảnh hoặc dữ liệu. Không còn mục/trang Đã bán riêng; liên kết cũ #sold chuyển tới cửa hàng còn hàng. Các thẻ đã bán vẫn hiện trong mục nổi bật, chi tiết và yêu thích; không cho mua.
+- Mục nổi bật giá trên 300.000đ, chọn theo giá cao nhất, giữ tối đa một phần ba mỗi trạng thái nếu đủ, sau đó bổ sung món giá cao; sắp giá giảm dần. 18 thẻ ban đầu desktop, 12 trên mobile, có nút thêm 12.
+- Cửa hàng có banner nhỏ, thanh tìm kiếm, sắp xếp, loại áo/quần, số kết quả và bộ lọc chi tiết đóng mặc định. Lưới 6/5/4/3/2 cột theo độ rộng màn hình.
