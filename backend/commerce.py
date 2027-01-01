@@ -36,7 +36,8 @@ def session(c, cid, response):
     c.execute("INSERT INTO customer_sessions(token_hash,customer_id,expires_at) VALUES(%s,%s,now()+interval '7 days')",(digest(token),cid))
     response.set_cookie(COOKIE,token,max_age=604800,httponly=True,secure=os.getenv("BENLY_SECURE_COOKIE","false").lower()=="true",samesite="strict",path="/")
 @router.post("/register",dependencies=[Depends(same_origin)])
-def register(data:Credentials,response:Response):
+def register(data:Credentials,response:Response,request:Request):
+    auth_limit(request,"register",5)
     email=email_of(data); name=data.name.strip()
     if not name: raise HTTPException(422,"Nhập tên")
     salt=secrets.token_hex(16); hashed=password_hash(data.password,salt); cid=uuid4()
@@ -46,7 +47,8 @@ def register(data:Credentials,response:Response):
         session(c,cid,response)
     return {"name":name,"email":email}
 @router.post("/login",dependencies=[Depends(same_origin)])
-def login(data:Credentials,response:Response):
+def login(data:Credentials,response:Response,request:Request):
+    auth_limit(request,"login",15)
     email=email_of(data)
     with connect() as c:
         row=c.execute("SELECT * FROM customer_accounts WHERE email=%s",(email,)).fetchone()
@@ -340,3 +342,24 @@ def try_on(data:TryOn,user=Depends(account)):
     except HTTPException: raise
     except Exception: raise HTTPException(503,"AI chưa tạo được ảnh thử đồ")
     finally: fit_slots.release()
+
+# V4.6: database-backed rate limit; reverse proxy must pass only trusted client IPs.
+def auth_limit(request:Request,action:str,maximum:int):
+    key=digest(action+":"+(request.client.host if request.client else "unknown"))
+    with connect() as c:
+        row=c.execute("""INSERT INTO auth_limits(key,window_start,hits) VALUES(%s,now(),1)
+        ON CONFLICT(key) DO UPDATE SET hits=CASE WHEN auth_limits.window_start<now()-interval '15 minutes' THEN 1 ELSE auth_limits.hits+1 END,
+        window_start=CASE WHEN auth_limits.window_start<now()-interval '15 minutes' THEN now() ELSE auth_limits.window_start END RETURNING hits""",(key,)).fetchone()
+    if row["hits"]>maximum: raise HTTPException(429,"Quá nhiều yêu cầu, thử lại sau 15 phút")
+@router.post("/orders/{oid}/pay",dependencies=[Depends(same_origin)])
+def retry_payment(oid:UUID,user=Depends(account)):
+    with connect() as c:
+        intent=c.execute("""SELECT p.* FROM payment_intents p JOIN orders o ON o.id=p.order_id WHERE o.id=%s AND o.customer_id=%s AND o.status='pending' AND o.reserve_until>now() AND p.status='pending'""",(oid,user["id"])).fetchone()
+    if not intent or not payos_ready(): raise HTTPException(409,"Đơn không còn chờ thanh toán")
+    try:
+        r=httpx.get("https://api-merchant.payos.vn/v2/payment-requests/"+str(intent["code"]),headers={"x-client-id":os.environ["PAYOS_CLIENT_ID"],"x-api-key":os.environ["PAYOS_API_KEY"]},timeout=10)
+        r.raise_for_status(); data=r.json()
+        link=data.get("data",{}).get("checkoutUrl")
+        if data.get("code")=="00" and link: return {"checkout_url":link}
+    except (httpx.HTTPError,ValueError): pass
+    return {"checkout_url":payment_link(intent)}

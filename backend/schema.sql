@@ -93,3 +93,5 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_checked_at timestamptz;
 
 CREATE TABLE IF NOT EXISTS tryon_usage(id bigserial PRIMARY KEY,customer_id uuid NOT NULL REFERENCES customer_accounts(id),created_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS tryon_customer_date ON tryon_usage(customer_id,created_at);
+
+CREATE TABLE IF NOT EXISTS auth_limits(key text PRIMARY KEY,window_start timestamptz NOT NULL,hits integer NOT NULL);

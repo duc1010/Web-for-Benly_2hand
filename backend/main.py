@@ -5,14 +5,14 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import uuid4,UUID
-from fastapi import FastAPI,Depends,HTTPException,Query
+from fastapi import FastAPI,Depends,HTTPException,Query,Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
-from backend.commerce import router as commerce_router, expire_reservations, shipment_tick
+from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin
 from backend.ai import suggest,preserve_history
 from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group, catalog_facts
 from backend.parser import extract, sold_heading_name, catalog_measurements
@@ -46,13 +46,24 @@ async def lifespan(app):
     try:yield
     finally:stop.set()
 
-app=FastAPI(title="BENLY V3.9 catalog",lifespan=lifespan)
+app=FastAPI(title="BENLY V4.6 commerce",lifespan=lifespan)
 
-def admin(credentials:HTTPBasicCredentials=Depends(security)):
+@app.middleware("http")
+async def security_headers(request:Request,call_next):
+    response=await call_next(request)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["Referrer-Policy"]="same-origin"
+    response.headers["X-Frame-Options"]="DENY"
+    if request.url.path.startswith("/api/"): response.headers["Cache-Control"]="no-store"
+    return response
+
+def admin(request:Request,credentials:HTTPBasicCredentials=Depends(security)):
+    if request.method not in ("GET","HEAD","OPTIONS"): same_origin(request)
     expected=os.environ["ADMIN_PASSWORD"]
     good_user=secrets.compare_digest(credentials.username.encode(),b"admin")
     good_password=secrets.compare_digest(credentials.password.encode(),expected.encode())
     if not (good_user and good_password):
+        auth_limit(request,"admin",20)
         raise HTTPException(401,"Invalid admin credentials",headers={"WWW-Authenticate":"Basic"})
 
 app.include_router(commerce_router)
@@ -202,6 +213,7 @@ def confirm_vision(pid:str,p:VisionReview):
 
 @app.post("/api/orders",status_code=201)
 def order(p:OrderIn):
+    if config_on("BENLY_REQUIRE_ACCOUNT"): raise HTTPException(410,"Vui lòng đăng nhập và đặt hàng qua V4")
     ids=sorted(set(p.product_ids))
     if len(ids)!=len(p.product_ids):raise HTTPException(422,"Duplicate products")
     if not p.customer.strip() or not p.contact.strip():raise HTTPException(422,"Customer and contact required")
@@ -246,5 +258,31 @@ def static_file(filename:str):
     if filename not in {"app.js","products.js","style.css","v3-store.js","v3-admin.js","v31-admin.css"}:raise HTTPException(404)
     return FileResponse(ROOT/filename)
 app.mount("/assets",StaticFiles(directory=ROOT/"assets"),name="assets")
-# Local-only development: review media is accessible on localhost; before public deployment add media authorization.
-app.mount("/media",StaticFiles(directory=MEDIA),name="media")
+def media_file(filename:str):
+    path=(MEDIA/filename).resolve()
+    if path.parent!=MEDIA.resolve() or not path.is_file(): raise HTTPException(404)
+    if path.suffix.lower() not in (".jpg",".jpeg",".png",".webp",".gif",".mp4",".mov",".avif"): raise HTTPException(404)
+    return FileResponse(path)
+@app.get("/media/{filename}")
+def public_media(filename:str):
+    with connect() as c:
+        row=c.execute("SELECT 1 FROM products WHERE status IN ('available','sold') AND media @> %s LIMIT 1",(Jsonb([{"url":"/media/"+filename}]),)).fetchone()
+    if not row: raise HTTPException(404)
+    return media_file(filename)
+@app.get("/api/admin/media/{filename}",dependencies=[Depends(admin)])
+def private_media(filename:str):
+    response=media_file(filename)
+    response.headers["Cache-Control"]="no-store"
+    return response
+@app.get("/api/admin/commerce",dependencies=[Depends(admin)])
+def commerce_summary():
+    with connect() as c:
+        return {"accounts":c.execute("SELECT count(*) AS n FROM customer_accounts").fetchone()["n"],
+                "wallet_balance":c.execute("SELECT COALESCE(sum(amount),0) AS n FROM wallet_ledger").fetchone()["n"],
+                "payments":c.execute("SELECT code,kind,amount,status,order_id,created_at FROM payment_intents ORDER BY created_at DESC LIMIT 100").fetchall(),
+                "shipment_retry":c.execute("SELECT count(*) AS n FROM orders WHERE shipment_status='retry_required'").fetchone()["n"]}
+@app.get("/api/admin/customer-accounts",dependencies=[Depends(admin)])
+def registered_customers(limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
+    with connect() as c:
+        return c.execute("SELECT a.id,a.email,a.name,a.created_at,d.phone,d.province_name,d.ward_name FROM customer_accounts a LEFT JOIN customer_addresses d ON d.customer_id=a.id ORDER BY a.created_at DESC LIMIT %s OFFSET %s",(limit,offset)).fetchall()
+

@@ -1,5 +1,6 @@
 services:
   db:
+    restart: unless-stopped
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: benly
@@ -13,6 +14,7 @@ services:
       timeout: 5s
       retries: 15
   web:
+    restart: unless-stopped
     build: .
     environment:
       DB_HOST: db
@@ -39,6 +41,7 @@ services:
       GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
       GOOGLE_CLOUD_REGION: ${GOOGLE_CLOUD_REGION:-us-central1}
       GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+      BENLY_REQUIRE_ACCOUNT: ${BENLY_REQUIRE_ACCOUNT:-true}
       MEDIA_ROOT: /data/media
       IMPORT_ROOT: /imports
       IG_ACCESS_TOKEN: ${IG_ACCESS_TOKEN:-}
