@@ -12,7 +12,7 @@ from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
-from backend.commerce import router as commerce_router
+from backend.commerce import router as commerce_router, expire_reservations
 from backend.ai import suggest,preserve_history
 from backend.vision_preview import preview as vision_preview, media_hash, verified_facts, VisualFacts, color_group, catalog_facts
 from backend.parser import extract, sold_heading_name, catalog_measurements
@@ -35,6 +35,12 @@ async def lifespan(app):
     stop=threading.Event()
     worker=threading.Thread(target=scheduler,args=(stop,),daemon=True)
     worker.start()
+    def commerce_worker():
+        while not stop.is_set():
+            try: expire_reservations()
+            except Exception: pass
+            stop.wait(30)
+    threading.Thread(target=commerce_worker,daemon=True).start()
     try:yield
     finally:stop.set()
 
@@ -215,9 +221,10 @@ def orders(limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
 @app.patch("/api/admin/orders/{oid}",dependencies=[Depends(admin)])
 def change_order(oid:UUID,p:OrderState):
     with connect() as c:
-        row=c.execute("SELECT status FROM orders WHERE id=%s FOR UPDATE",(oid,)).fetchone()
+        row=c.execute("SELECT status,payment_method FROM orders WHERE id=%s FOR UPDATE",(oid,)).fetchone()
         if not row:raise HTTPException(404,"Order not found")
         if row["status"]!="pending":raise HTTPException(409,"Order already resolved")
+        if row["payment_method"]!="cod":raise HTTPException(409,"Online payment order: reconcile via payment provider")
         ids=[x["product_id"] for x in c.execute("SELECT product_id FROM order_items WHERE order_id=%s ORDER BY product_id",(oid,)).fetchall()]
         rows=c.execute("SELECT id,status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
         if any(x["status"]!="reserved" for x in rows):raise HTTPException(409,"Reservation conflict")

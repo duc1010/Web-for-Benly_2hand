@@ -73,3 +73,18 @@ CREATE TABLE IF NOT EXISTS customer_accounts(id uuid PRIMARY KEY,email text UNIQ
 CREATE TABLE IF NOT EXISTS customer_sessions(token_hash text PRIMARY KEY,customer_id uuid NOT NULL REFERENCES customer_accounts(id),expires_at timestamptz NOT NULL);
 CREATE INDEX IF NOT EXISTS customer_sessions_expiry ON customer_sessions(expires_at);
 CREATE TABLE IF NOT EXISTS customer_addresses(customer_id uuid PRIMARY KEY REFERENCES customer_accounts(id),recipient text NOT NULL,phone text NOT NULL,province_id text NOT NULL,province_name text NOT NULL,ward_code text NOT NULL,ward_name text NOT NULL,street text NOT NULL);
+
+-- V4.3: preserve original order records with nullable customer linkage.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id uuid REFERENCES customer_accounts(id);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method text NOT NULL DEFAULT 'cod';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status text NOT NULL DEFAULT 'unpaid';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee integer NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS amount bigint;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS address_snapshot jsonb;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS reserve_until timestamptz;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS tracking_code text;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_status text;
+CREATE TABLE IF NOT EXISTS payment_intents(code bigserial PRIMARY KEY,customer_id uuid NOT NULL REFERENCES customer_accounts(id),amount bigint NOT NULL CHECK(amount>0),kind text NOT NULL CHECK(kind IN ('topup','order')),order_id uuid UNIQUE REFERENCES orders(id),status text NOT NULL DEFAULT 'pending',created_at timestamptz DEFAULT now(),paid_at timestamptz);
+CREATE TABLE IF NOT EXISTS wallet_ledger(id bigserial PRIMARY KEY,customer_id uuid NOT NULL REFERENCES customer_accounts(id),amount bigint NOT NULL CHECK(amount<>0),reference text UNIQUE NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS wallet_customer ON wallet_ledger(customer_id);
+CREATE INDEX IF NOT EXISTS orders_customer ON orders(customer_id,created_at DESC);

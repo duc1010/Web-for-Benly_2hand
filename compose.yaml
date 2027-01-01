@@ -24,6 +24,11 @@ services:
       BENLY_SECURE_COOKIE: ${BENLY_SECURE_COOKIE:-false}
       GHN_TOKEN: ${GHN_TOKEN:-}
       GHN_BASE: ${GHN_BASE:-https://online-gateway.ghn.vn/shiip/public-api}
+      PAYOS_CLIENT_ID: ${PAYOS_CLIENT_ID:-}
+      PAYOS_API_KEY: ${PAYOS_API_KEY:-}
+      PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY:-}
+      BENLY_TOPUP_ENABLED: ${BENLY_TOPUP_ENABLED:-false}
+      BENLY_FLAT_SHIPPING_FEE: ${BENLY_FLAT_SHIPPING_FEE:-}
       MEDIA_ROOT: /data/media
       IMPORT_ROOT: /imports
       IG_ACCESS_TOKEN: ${IG_ACCESS_TOKEN:-}
