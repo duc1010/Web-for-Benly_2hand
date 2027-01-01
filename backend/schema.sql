@@ -90,3 +90,6 @@ CREATE INDEX IF NOT EXISTS wallet_customer ON wallet_ledger(customer_id);
 CREATE INDEX IF NOT EXISTS orders_customer ON orders(customer_id,created_at DESC);
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment_checked_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS tryon_usage(id bigserial PRIMARY KEY,customer_id uuid NOT NULL REFERENCES customer_accounts(id),created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS tryon_customer_date ON tryon_usage(customer_id,created_at);

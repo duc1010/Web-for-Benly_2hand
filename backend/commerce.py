@@ -280,3 +280,63 @@ def shipment_tick():
                 data=ghn_call("detail",{"order_code":row["tracking_code"]},"GET")
                 if data.get("status"): c.execute("UPDATE orders SET shipment_status=%s WHERE id=%s",(data["status"],row["id"]))
             except HTTPException: pass
+
+# V4.5: image-only virtual try-on. No size recommendations.
+import base64, binascii, io, threading
+from pathlib import Path
+from PIL import Image, ImageOps
+from backend.catalog_review import local_images
+fit_slots=threading.BoundedSemaphore(2)
+class TryOn(BaseModel):
+    product_id:str=Field(min_length=1,max_length=200)
+    person_image:str=Field(min_length=1,max_length=14000000)
+    consent:bool
+def fit_ready(): return config_on("BENLY_VTO_ENABLED") and bool(os.getenv("GOOGLE_CLOUD_PROJECT"))
+@router.get("/try-on/status")
+def try_status(): return {"enabled":fit_ready()}
+def fit_image(raw):
+    if len(raw)>10*1024*1024: raise HTTPException(413,"Ảnh vượt quá 10 MB")
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in ("JPEG","PNG","WEBP") or im.width*im.height>18000000: raise ValueError()
+            im=ImageOps.exif_transpose(im).convert("RGB")
+            im.thumbnail((1536,1536))
+            out=io.BytesIO();im.save(out,"JPEG",quality=90)
+        return base64.b64encode(out.getvalue()).decode()
+    except (OSError,ValueError,Image.DecompressionBombError): raise HTTPException(422,"Ảnh không hợp lệ")
+@router.post("/try-on",dependencies=[Depends(same_origin)])
+def try_on(data:TryOn,user=Depends(account)):
+    if not fit_ready(): raise HTTPException(503,"AI thử đồ chưa được cấu hình")
+    if not data.consent: raise HTTPException(422,"Cần đồng ý xử lý ảnh")
+    try: raw=base64.b64decode(data.person_image,validate=True)
+    except (ValueError,binascii.Error): raise HTTPException(422,"Ảnh không hợp lệ")
+    person=fit_image(raw)
+    root=Path(os.getenv("MEDIA_ROOT","/data/media")).resolve()
+    with connect() as c:
+        row=c.execute("SELECT * FROM products WHERE id=%s AND status='available'",(data.product_id,)).fetchone()
+        if not row: raise HTTPException(404,"Sản phẩm không còn khả dụng")
+        images=local_images(row,root)
+        if not images: raise HTTPException(422,"Sản phẩm chưa có ảnh")
+        path=root/images[0].removeprefix("/media/")
+        if path.stat().st_size>10*1024*1024: raise HTTPException(422,"Ảnh sản phẩm quá lớn")
+        product=fit_image(path.read_bytes())
+    if not fit_slots.acquire(blocking=False): raise HTTPException(429,"AI đang bận")
+    try:
+        with connect() as c:
+            c.execute("SELECT id FROM customer_accounts WHERE id=%s FOR UPDATE",(user["id"],))
+            quota=c.execute("SELECT count(*) AS n FROM tryon_usage WHERE customer_id=%s AND created_at>now()-interval '1 day'",(user["id"],)).fetchone()["n"]
+            if quota>=3: raise HTTPException(429,"Đã hết 3 lượt thử đồ hôm nay")
+            c.execute("INSERT INTO tryon_usage(customer_id) VALUES(%s)",(user["id"],))
+        import google.auth
+        from google.auth.transport.requests import Request as GoogleRequest
+        credentials,_=google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        credentials.refresh(GoogleRequest())
+        project=os.environ["GOOGLE_CLOUD_PROJECT"]; region=os.getenv("GOOGLE_CLOUD_REGION","us-central1")
+        url=f"https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/{region}/publishers/google/models/virtual-try-on-001:predict"
+        payload={"instances":[{"personImage":{"image":{"bytesBase64Encoded":person}},"productImages":[{"image":{"bytesBase64Encoded":product}}]}],"parameters":{"sampleCount":1}}
+        r=httpx.post(url,json=payload,headers={"Authorization":"Bearer "+credentials.token},timeout=90);r.raise_for_status()
+        result=r.json()["predictions"][0]["bytesBase64Encoded"]
+        return {"image":fit_image(base64.b64decode(result,validate=True)),"mime":"image/jpeg"}
+    except HTTPException: raise
+    except Exception: raise HTTPException(503,"AI chưa tạo được ảnh thử đồ")
+    finally: fit_slots.release()
