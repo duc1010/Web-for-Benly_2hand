@@ -103,8 +103,35 @@ def save_address(data:Address,user=Depends(account)):
     ward=next((x for x in wards(data.province_id) if x["id"]==data.ward_code),None)
     if not ward: raise HTTPException(422,"Phường/xã không hợp lệ")
     with connect() as c:
+        c.execute("SELECT id FROM customer_accounts WHERE id=%s FOR UPDATE",(user["id"],))
         c.execute("""INSERT INTO customer_addresses(customer_id,recipient,phone,province_id,province_name,ward_code,ward_name,street)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(customer_id) DO UPDATE SET recipient=excluded.recipient,phone=excluded.phone,province_id=excluded.province_id,province_name=excluded.province_name,ward_code=excluded.ward_code,ward_name=excluded.ward_name,street=excluded.street""",(user["id"],data.recipient,data.phone,province["id"],province["name"],ward["id"],ward["name"],data.street))
+        c.execute("""INSERT INTO customer_address_book(id,customer_id,recipient,phone,province_id,province_name,ward_code,ward_name,street)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(customer_id,recipient,phone,province_id,ward_code,street)
+          DO UPDATE SET province_name=EXCLUDED.province_name,ward_name=EXCLUDED.ward_name""",(uuid4(),user["id"],data.recipient,data.phone,province["id"],province["name"],ward["id"],ward["name"],data.street))
+    return {"ok":True}
+
+@router.get("/address-book")
+def address_book(user=Depends(account)):
+    with connect() as c:
+        return c.execute("""SELECT b.id,b.recipient,b.phone,b.street,b.province_id,b.province_name,b.ward_code,b.ward_name,
+            (a.recipient=b.recipient AND a.phone=b.phone AND a.street=b.street AND a.province_id=b.province_id AND a.ward_code=b.ward_code) AS selected
+            FROM customer_address_book b LEFT JOIN customer_addresses a ON a.customer_id=b.customer_id
+            WHERE b.customer_id=%s ORDER BY selected DESC NULLS LAST,b.created_at DESC LIMIT 30""",(user["id"],)).fetchall()
+
+@router.post("/address-book/{address_id}/select",dependencies=[Depends(same_origin)])
+def select_address(address_id:str,user=Depends(account)):
+    try:
+        from uuid import UUID
+        address_id=UUID(address_id)
+    except ValueError: raise HTTPException(422,"Địa chỉ không hợp lệ")
+    with connect() as c:
+        c.execute("SELECT id FROM customer_accounts WHERE id=%s FOR UPDATE",(user["id"],))
+        row=c.execute("SELECT * FROM customer_address_book WHERE id=%s AND customer_id=%s",(address_id,user["id"])).fetchone()
+        if not row:raise HTTPException(404,"Không tìm thấy địa chỉ")
+        c.execute("""INSERT INTO customer_addresses(customer_id,recipient,phone,province_id,province_name,ward_code,ward_name,street)
+            SELECT customer_id,recipient,phone,province_id,province_name,ward_code,ward_name,street FROM customer_address_book WHERE id=%s
+            ON CONFLICT(customer_id) DO UPDATE SET recipient=EXCLUDED.recipient,phone=EXCLUDED.phone,province_id=EXCLUDED.province_id,province_name=EXCLUDED.province_name,ward_code=EXCLUDED.ward_code,ward_name=EXCLUDED.ward_name,street=EXCLUDED.street""",(address_id,))
     return {"ok":True}
 
 # V4.3: payOS signed provider requests, immutable price snapshots and wallet ledger.
@@ -363,8 +390,9 @@ def expire_reservations():
     with connect() as c:
         # Retry both active and overdue links; batch work and don't block other customers.
         rows=c.execute("""SELECT p.code FROM payment_intents p LEFT JOIN orders o ON o.id=p.order_id
-            WHERE p.status IN ('pending','review') AND (p.provider_checked_at IS NULL OR p.provider_checked_at<now()-interval '10 seconds')
+            WHERE (p.status='pending' OR (p.status='review' AND COALESCE(p.provider_status,'') NOT IN ('PAID','EXPIRED','CANCELLED'))) AND (p.provider_checked_at IS NULL OR p.provider_checked_at<now()-interval '10 seconds' OR (o.reserve_until<=now() AND p.provider_checked_at<o.reserve_until))
             AND (p.provider_attempted IS DISTINCT FROM false OR (o.reserve_until<=now() OR p.created_at<now()-interval '15 minutes'))
+            AND (p.checkout_url IS NOT NULL OR p.created_at<now()-interval '12 seconds' OR o.reserve_until<=now())
             ORDER BY CASE WHEN o.reserve_until<=now() THEN 0 ELSE 1 END,p.provider_checked_at NULLS FIRST LIMIT 20""").fetchall()
     from concurrent.futures import ThreadPoolExecutor
     def run(row):

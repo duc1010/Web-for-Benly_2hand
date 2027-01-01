@@ -1,3 +1,5 @@
+> **Bản mới nhất V4.9.6:** xem [README-V49.md](README-V49.md). Các phần mô tả V4.1–V4.6 bên dưới là lịch sử; COD đã bỏ và thời gian giữ QR mới là 2 phút.
+
 # BENLY V4.6 — nâng cấp từ V3.9
 Nhánh thử nghiệm develop/v4-commerce. Không merge main, không tự deploy. Các migration chỉ thêm bảng/cột; không xóa hoặc seed lại sản phẩm. Giữ nguyên project Compose benly_v3 và các volume db_data, media_data, ollama_data.
 

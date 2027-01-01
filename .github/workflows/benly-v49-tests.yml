@@ -1,0 +1,50 @@
+name: BENLY V4.9 regression (no real payments)
+on:
+  push:
+    branches: [develop/v4-commerce]
+  pull_request:
+    branches: [develop/v4-commerce]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: benly
+          POSTGRES_DB: benly_test
+          POSTGRES_PASSWORD: local-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U benly -d benly_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: localhost
+      POSTGRES_DB: benly_test
+      POSTGRES_USER: benly
+      POSTGRES_PASSWORD: local-ci-password
+      ADMIN_PASSWORD: isolated-ci-test-password
+      BENLY_TEST_DATABASE: "1"
+      BENLY_PRODUCTION: "false"
+      BENLY_TOPUP_ENABLED: "false"
+      MEDIA_ROOT: /tmp/benly-ci-media
+      IMPORT_ROOT: /tmp/benly-ci-imports
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q backend tests
+      - run: python -m unittest discover -s tests -v
+      - run: node tests/catalog_v48.test.cjs && node tests/storefront_v48.test.cjs
+      - run: node --check assets/v4-account.js && node --check v3-store.js && node --check v3-admin.js

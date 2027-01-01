@@ -63,7 +63,7 @@ async def lifespan(app):
 def admin_networks():
     return [ipaddress.ip_network(n.strip(),strict=False) for n in os.getenv("BENLY_ADMIN_CIDRS","").split(",") if n.strip()]
 production=config_on("BENLY_PRODUCTION")
-app=FastAPI(title="BENLY V4.9.5 commerce",lifespan=lifespan,docs_url=None if production else "/docs",redoc_url=None if production else "/redoc",openapi_url=None if production else "/openapi.json")
+app=FastAPI(title="BENLY V4.9.6 commerce",lifespan=lifespan,docs_url=None if production else "/docs",redoc_url=None if production else "/redoc",openapi_url=None if production else "/openapi.json")
 app.add_middleware(GZipMiddleware,minimum_size=1024)
 if production:
     public_host=urlsplit(os.getenv("BENLY_PUBLIC_URL","")).hostname or "invalid"
@@ -400,4 +400,4 @@ def readiness():
     with connect() as c:
         pending=c.execute("SELECT count(*) AS n FROM payment_intents WHERE status='review' OR payment_error IS NOT NULL AND status='pending'").fetchone()["n"]
         held=c.execute("SELECT count(*) AS n FROM orders WHERE status='pending' AND reserve_until<=now()").fetchone()["n"]
-    return {"version":"4.9.5","production":production,"checkout_enabled":accepting_orders(),"payos_configured":payos_ready(),"ghn_configured":bool(config_on("GHN_ENABLED") and os.getenv("GHN_TOKEN") and os.getenv("GHN_SHOP_ID")),"smtp_configured":mail_ready(),"secure_cookie":config_on("BENLY_SECURE_COOKIE"),"email_required":config_on("BENLY_REQUIRE_VERIFIED_EMAIL"),"instagram_configured":bool(os.getenv("IG_ACCESS_TOKEN")),"try_on_enabled":config_on("BENLY_VTO_ENABLED"),"overdue_reservations":held,"payments_attention":pending}
+    return {"version":"4.9.6","production":production,"checkout_enabled":accepting_orders(),"payos_configured":payos_ready(),"ghn_configured":bool(config_on("GHN_ENABLED") and os.getenv("GHN_TOKEN") and os.getenv("GHN_SHOP_ID")),"smtp_configured":mail_ready(),"secure_cookie":config_on("BENLY_SECURE_COOKIE"),"email_required":config_on("BENLY_REQUIRE_VERIFIED_EMAIL"),"instagram_configured":bool(os.getenv("IG_ACCESS_TOKEN")),"try_on_enabled":config_on("BENLY_VTO_ENABLED"),"overdue_reservations":held,"payments_attention":pending}

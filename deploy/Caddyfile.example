@@ -1,0 +1,15 @@
+# Example only. Replace shop.example.com and the admin IP placeholder.
+# Install Caddy on the VPS host, not inside this Compose project.
+shop.example.com {
+    encode zstd gzip
+    request_body {
+        max_size 16MB
+    }
+    @admin path /admin /admin.html /v3-admin.html /v3-admin.js /v31-admin.css /api/admin /api/admin/*
+    @adminDenied {
+        path /admin /admin.html /v3-admin.html /v3-admin.js /v31-admin.css /api/admin /api/admin/*
+        not remote_ip 203.0.113.10/32
+    }
+    respond @adminDenied 404
+    reverse_proxy 127.0.0.1:8001
+}

@@ -146,3 +146,15 @@ CREATE TABLE IF NOT EXISTS payment_actions (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS payment_refund_reference_unique ON payment_actions(reference) WHERE action='refund_recorded';
+
+-- V4.9.6: address book copies existing default addresses, does not replace them.
+CREATE TABLE IF NOT EXISTS customer_address_book (
+ id uuid PRIMARY KEY, customer_id uuid NOT NULL REFERENCES customer_accounts(id),
+ recipient text NOT NULL, phone text NOT NULL, province_id text NOT NULL, province_name text NOT NULL,
+ ward_code text NOT NULL, ward_name text NOT NULL, street text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(customer_id,recipient,phone,province_id,ward_code,street)
+);
+INSERT INTO customer_address_book(id,customer_id,recipient,phone,province_id,province_name,ward_code,ward_name,street)
+ SELECT gen_random_uuid(),customer_id,recipient,phone,province_id,province_name,ward_code,ward_name,street
+ FROM customer_addresses ON CONFLICT(customer_id,recipient,phone,province_id,ward_code,street) DO NOTHING;
