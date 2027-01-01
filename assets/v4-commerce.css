@@ -87,3 +87,31 @@ body.benly-v38{--topline-height:28px;--header-height:76px;--sidebar:260px;--ui-f
 @media(max-width:820px){body.benly-v38{--header-height:60px;--topline-height:24px}.benly-v38 .topline{font-size:10px;padding:5px 8px}.benly-v38 .desktop-nav{display:none}.benly-v38 .header-tools{margin-left:auto;gap:1px}.benly-v38 .site-header{padding:0 12px;gap:4px}.benly-v38 .wordmark strong{font-size:28px}.benly-v38 .site-header .icon-button{min-width:34px;padding:5px}.benly-v38 .store-main,.benly-v38.sidebar-closed .store-main{padding:14px 14px 0}.benly-v38 .products{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.benly-v38 .v4-mobile-nav{background:#fff;color:#28414f;border-top:1px solid #e7e4de;box-shadow:0 -4px 20px #182d3610}.benly-v38 .v4-mobile-nav a,.benly-v38 .v4-mobile-nav button{font-weight:600;font-size:11px}.benly-v38 .section-title{margin:24px 0 14px}.benly-v38 .section-note{font-size:12px}.benly-v38 .product-body{padding:10px}.benly-v38 .product-title{font-size:13px}.benly-v38 .product-bottom strong{font-size:14px}.benly-v38 .card-icon{min-width:30px;min-height:32px}.benly-v38 .editorial-banner.static-hero{border-radius:15px}.benly-v38 dialog{padding:20px;border-radius:17px}}
 @media(max-width:520px){.benly-v38 .home-banner.static-hero{display:block;aspect-ratio:1.5;min-height:218px}.benly-v38 .home-banner .hero-visual{position:absolute;inset:0;height:100%;aspect-ratio:auto}.benly-v38 .home-banner .hero-visual img{object-fit:cover;object-position:57% center}.benly-v38 .home-banner .hero-visual:after{display:block;background:linear-gradient(90deg,#15252dcb,transparent 100%)}.benly-v38 .home-banner .banner-copy{position:absolute;inset:0 auto 0 0;width:68%;padding:20px;justify-content:center}.benly-v38 .home-banner .banner-copy h1{font-size:35px}.benly-v38 .home-banner .banner-copy p{font-size:12px}.benly-v38 .shop-banner.static-hero,.benly-v38 .fit-banner.static-hero{aspect-ratio:auto;max-height:none}.benly-v38 .section-title a{font-size:12px}.benly-v38 .product-body{gap:4px}}
 @media(prefers-reduced-motion:reduce){.benly-v38 .product,.benly-v38 .sidebar{transition:none}.benly-v38 .product:hover{transform:none}}
+
+/* V4.7.1: restore BENLY's original denim and cream canvas identity.
+   Keep the refined layout, clean forms and readable product imagery. */
+body.benly-v38{background-color:#f4ead9;background-image:var(--canvas);background-repeat:repeat;background-position:0 0;background-size:630px 630px}
+.benly-v38 .topline,.benly-v38 .site-header{background-color:#112b3d;background-image:linear-gradient(#0b203c18,#0b203c18),var(--fabric);background-size:auto,1086px auto;background-repeat:repeat;color:#fff1d6}
+.benly-v38 .topline{border-bottom:1px dashed #bc945e}
+.benly-v38 .site-header{border-bottom:2px dashed #b28b59;box-shadow:0 3px 12px #14253126}
+.benly-v38 .wordmark,.benly-v38 .wordmark strong{color:#fff1d6}
+.benly-v38 .wordmark span{color:#2a2b27;background:#ddc297;border:1px solid #e8cfa8;border-radius:5px;padding:4px 7px;letter-spacing:.06em}
+.benly-v38 .site-header .icon-button{color:#fff1d6}
+.benly-v38 .site-header .icon-button:hover{background:#ffffff20}
+.benly-v38 .desktop-nav a{color:#f5e6cb}
+.benly-v38 .desktop-nav a.active{color:#fff4e0}
+.benly-v38 .desktop-nav a.active:after{background:#d8b486}
+.benly-v38 .header-tools small{background:#ddc297;color:#1d3444}
+.benly-v38 .sidebar{background:#f4ead9 var(--canvas) repeat 0 0/630px 630px;border-right:1px solid #d7cab6}
+.benly-v38 .sidebar nav a.active,.benly-v38 .sidebar nav a.active:hover{background:#14374b var(--fabric) repeat 0 0/700px auto;color:#fff1d6;border:1px dashed #bf9866}
+.benly-v38 .sidebar nav a:hover{background-color:#e8dcca}
+.benly-v38 .sidebar hr{border-top:1px dashed #b8a58a}
+.benly-v38 .product,.benly-v38 .paper-panel,.benly-v38 .empty-catalog{background:#fffaf1;border-color:#dcd0bd}
+.benly-v38 .home-search,.benly-v38 .searchbar{background:#fffaf1;border-color:#dcd0bd}
+.benly-v38 .primary,.benly-v38 .searchbar button{background-color:#193649;background-image:linear-gradient(#0e273b30,#0e273b30),var(--fabric);background-size:auto,700px auto;color:#fff1d6}
+.benly-v38 dialog{background:#fffaf1;border-color:#ddcfba}
+.benly-v38 #account input,.benly-v38 #account select,.benly-v38 #orderForm select{background:#fffdf9;border-color:#d9d0c3}
+.benly-v38 #registerToggle{background:#fffaf1;border-color:#d9d0c3}
+.benly-v38 .denim-panel{background:#faf2e4;border-color:#dcd0bd}
+@media(max-width:820px){.benly-v38 .v4-mobile-nav{background:#132e40 var(--fabric) repeat 0 0/700px auto;color:#fff1d6;border-top:2px dashed #b28b59}}
+@media(max-width:1050px){.benly-v38 .wordmark span{display:none}}
