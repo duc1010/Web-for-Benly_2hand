@@ -35,3 +35,8 @@ Không chạy down -v, volume rm hoặc docker system prune --volumes. Kiểm tr
 Chưa đủ điều kiện production nếu chưa chạy tất cả test tích hợp; không bật tiền thật hoặc tạo vận đơn thật chỉ để kiểm thử.
 
 Chạy test helper không tạo giao dịch: `docker compose -p benly_v3 exec web python -m unittest discover -s tests -p test_commerce_v4.py`. Các test này không thay thế kiểm thử DB và API staging.
+
+## V4.7 — giao diện và thanh toán trước
+- Cửa hàng dùng nền sáng trơn, thanh điều hướng ngang, sản phẩm nổi bật đan xen còn hàng và SOLD (giá >300.000đ). Không sửa dữ liệu sản phẩm.
+- Bỏ COD khỏi checkout và từ chối endpoint đặt hàng COD cũ. GHN chỉ tạo vận đơn cho đơn QR/ví đã paid, cod_amount=0. Đơn COD cũ chỉ có thể hủy; không tự đổi hoặc xóa dữ liệu cũ.
+- Hiện báo giá tiền hàng + phí giao trước khi trả tiền; nếu payOS chưa cấu hình thì khóa nút mua và thông báo. Link thanh toán do payOS cung cấp; không tạo QR giả. Public URL vẫn cần HTTPS, tên miền/proxy, webhook, GHN và kiểm thử trước mở bán.

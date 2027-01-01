@@ -213,19 +213,7 @@ def confirm_vision(pid:str,p:VisionReview):
 
 @app.post("/api/orders",status_code=201)
 def order(p:OrderIn):
-    if config_on("BENLY_REQUIRE_ACCOUNT"): raise HTTPException(410,"Vui lòng đăng nhập và đặt hàng qua V4")
-    ids=sorted(set(p.product_ids))
-    if len(ids)!=len(p.product_ids):raise HTTPException(422,"Duplicate products")
-    if not p.customer.strip() or not p.contact.strip():raise HTTPException(422,"Customer and contact required")
-    oid=uuid4()
-    with connect() as c:
-        rows=c.execute("SELECT id,price,status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
-        if len(rows)!=len(ids) or any(r["status"]!="available" or not r["price"] for r in rows):
-            raise HTTPException(409,"At least one item is no longer available")
-        c.execute("INSERT INTO orders(id,customer,contact,address) VALUES (%s,%s,%s,%s)",(oid,p.customer.strip(),p.contact.strip(),p.address.strip()))
-        for r in rows:c.execute("INSERT INTO order_items(order_id,product_id,price) VALUES (%s,%s,%s)",(oid,r["id"],r["price"]))
-        c.execute("UPDATE products SET status='reserved',updated_at=now() WHERE id=ANY(%s)",(ids,))
-    return {"id":str(oid),"status":"pending","total":sum(r["price"] for r in rows)}
+    raise HTTPException(410,"BENLY chỉ nhận thanh toán trước. Vui lòng đăng nhập và thanh toán qua V4.")
 
 @app.get("/api/admin/orders",dependencies=[Depends(admin)])
 def orders(limit:int=Query(50,ge=1,le=100),offset:int=Query(0,ge=0)):
@@ -238,7 +226,7 @@ def change_order(oid:UUID,p:OrderState):
         row=c.execute("SELECT status,payment_method FROM orders WHERE id=%s FOR UPDATE",(oid,)).fetchone()
         if not row:raise HTTPException(404,"Order not found")
         if row["status"]!="pending":raise HTTPException(409,"Order already resolved")
-        if row["payment_method"]!="cod":raise HTTPException(409,"Online payment order: reconcile via payment provider")
+        if row["payment_method"]!="cod" or p.status!="cancelled":raise HTTPException(409,"Không xác nhận đơn chưa thanh toán; có thể hủy đơn COD cũ")
         ids=[x["product_id"] for x in c.execute("SELECT product_id FROM order_items WHERE order_id=%s ORDER BY product_id",(oid,)).fetchall()]
         rows=c.execute("SELECT id,status,inferred_status FROM products WHERE id=ANY(%s) ORDER BY id FOR UPDATE",(ids,)).fetchall()
         if any(x["status"]!="reserved" for x in rows):raise HTTPException(409,"Reservation conflict")

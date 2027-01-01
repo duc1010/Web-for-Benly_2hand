@@ -153,7 +153,7 @@ def shipping_fee(address,rows):
     return int(fee)
 class Checkout(BaseModel):
     product_ids:list[str]=Field(min_length=1,max_length=30)
-    method:Literal["cod","qr","wallet"]
+    method:Literal["qr","wallet"]
     request_id:UUID
     expected_amount:int=Field(gt=0)
 @router.get("/payment-options")
@@ -267,12 +267,12 @@ def quote(data:Quote,user=Depends(account)):
 def shipment_tick():
     if not config_on("GHN_ENABLED"): return
     with connect() as c:
-        rows=c.execute("""SELECT * FROM orders WHERE status='confirmed' AND customer_id IS NOT NULL AND address_snapshot IS NOT NULL AND (payment_method='cod' OR payment_status='paid') AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED""").fetchall()
+        rows=c.execute("""SELECT * FROM orders WHERE status='confirmed' AND customer_id IS NOT NULL AND address_snapshot IS NOT NULL AND payment_status='paid' AND payment_method IN ('qr','wallet') AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED""").fetchall()
         for row in rows:
             c.execute("UPDATE orders SET shipment_checked_at=now() WHERE id=%s",(row["id"],))
             try:
                 a=row["address_snapshot"]; count=c.execute("SELECT count(*) AS n FROM order_items WHERE order_id=%s",(row["id"],)).fetchone()["n"]
-                payload={"to_name":a["recipient"],"to_phone":a["phone"].replace("+84","0",1),"to_address":a["street"],"to_ward_name":a["ward_name"],"to_province_name":a["province_name"],"is_new_to_address":True,"payment_type_id":1,"required_note":"KHONGCHOXEMHANG","service_type_id":2,"client_order_code":str(row["id"]),"cod_amount":int(row["amount"]) if row["payment_method"]=="cod" else 0,"content":"Quan ao secondhand",**parcel_info(count)}
+                payload={"to_name":a["recipient"],"to_phone":a["phone"].replace("+84","0",1),"to_address":a["street"],"to_ward_name":a["ward_name"],"to_province_name":a["province_name"],"is_new_to_address":True,"payment_type_id":1,"required_note":"KHONGCHOXEMHANG","service_type_id":2,"client_order_code":str(row["id"]),"cod_amount":0,"content":"Quan ao secondhand",**parcel_info(count)}
                 result=ghn_call("create",payload)
                 code=result.get("order_code")
                 if not code: raise ValueError()
