@@ -150,8 +150,24 @@ def pilot_emails():
     return {v.strip().lower() for v in os.getenv("BENLY_PILOT_EMAILS","").split(",") if v.strip()}
 def pilot_mode():
     return not accepting_orders() and config_on("BENLY_PILOT_ENABLED")
+def local_payment_pilot():
+    # Explicit opt-in for testing actual payOS payments on an intentionally
+    # private loopback deployment. Never relax verification in production.
+    if not pilot_mode() or config_on("BENLY_PRODUCTION") or not config_on("BENLY_LOCAL_PILOT_ENABLED"):
+        return False
+    if config_on("BENLY_REQUIRE_VERIFIED_EMAIL") or shipment_create_enabled():
+        return False
+    try:
+        url=urlsplit(os.getenv("BENLY_PUBLIC_URL",""))
+        return (url.scheme=="http" and url.hostname in ("localhost","127.0.0.1","::1")
+                and not url.username and not url.password and url.path in ("","/")
+                and not url.query and not url.fragment)
+    except ValueError:
+        return False
 def checkout_access(user):
-    return accepting_orders() or (pilot_mode() and bool(user.get("email_verified_at")) and user.get("email","").lower() in pilot_emails())
+    if accepting_orders(): return True
+    if not pilot_mode() or user.get("email","").strip().lower() not in pilot_emails(): return False
+    return bool(user.get("email_verified_at")) or local_payment_pilot()
 def shipment_create_enabled():
     return (os.getenv("BENLY_SHIPPING_CREATE_ENABLED") or ("false" if config_on("BENLY_PRODUCTION") else "true")).lower()=="true"
 GHN_LIVE="https://online-gateway.ghn.vn/shiip/public-api"

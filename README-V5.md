@@ -98,3 +98,21 @@ Tài liệu chính thức: https://payos.vn/docs/ ; https://developer.ghn.vn/vi/
 - Một quần đóng gói: 500g, 30 × 25 × 5cm. Mỗi món tiếp theo cộng 300g và 5cm chiều cao, giữ dài/rộng. Ví dụ 2 món = 800g, 30 × 25 × 10cm; 3 món = 1.100g, 30 × 25 × 15cm. Đây là ước lượng tuyến tính, không nhân lũy thừa. Các loại đồ khác tạm dùng chung ước lượng, cần đo lại nếu kiện cồng kềnh.
 - GHN_PARCEL_WEIGHT=500, GHN_PARCEL_EXTRA_WEIGHT=300, GHN_PARCEL_LENGTH=30, GHN_PARCEL_WIDTH=25, GHN_PARCEL_HEIGHT=5. Báo giá và tạo vận đơn dùng cùng hàm parcel_info.
 - Để thử cước thật trên máy local đã cập nhật V5.0, đặt GHN_ENABLED=true, BENLY_QUOTE_PREVIEW_ENABLED=true, BENLY_CHECKOUT_ENABLED=false, BENLY_PILOT_ENABLED=false, BENLY_SHIPPING_CREATE_ENABLED=false. Recreate web bằng Compose và mở giỏ hàng đã đăng nhập/lưu địa chỉ. Chỉ báo giá, không tạo thanh toán, không tạo vận đơn. Cờ quote preview bị vô hiệu trong production.
+
+## Thử thanh toán payOS tiền thật trên localhost (chỉ chủ shop)
+Chỉ chạy Compose local bind 127.0.0.1, không tunnel/share port. payOS chạy tiền thật, không có sandbox. Chọn món hàng thử nghiệm riêng, không lấy món khách đang cần. Dùng tài khoản bạn sở hữu đã đăng ký BENLY và ghi đúng email vào allowlist.
+~~~env
+BENLY_PUBLIC_URL=http://localhost:8001
+BENLY_PRODUCTION=false
+BENLY_CHECKOUT_ENABLED=false
+BENLY_PILOT_ENABLED=true
+BENLY_LOCAL_PILOT_ENABLED=true
+BENLY_PILOT_EMAILS=email-cua-ban
+BENLY_REQUIRE_VERIFIED_EMAIL=false
+BENLY_SECURE_COOKIE=false
+BENLY_TOPUP_ENABLED=false
+GHN_ENABLED=true
+BENLY_SHIPPING_CREATE_ENABLED=false
+BENLY_QUOTE_PREVIEW_ENABLED=true
+~~~
+Cấu hình payOS/GHN thật đã có trong .env, không ghi đè key. Local pilot chỉ bỏ yêu cầu xác thực email đối với account allowlist đã đăng nhập, khi production=false, cờ tạo vận đơn tắt và origin là HTTP loopback. Production overlay ép cờ local pilot false và bắt buộc xác thực email. Đơn tạo lúc pilot luôn có is_pilot=true và không tự gửi GHN kể cả sau khi mở bán. Mở đúng http://localhost:8001, không dùng IP/hostname khác. Nếu payOS từ chối return URL localhost, dừng và chuyển sang HTTPS thử nghiệm chính thức; không mở tunnel công khai để lách bảo mật. Webhook chưa thể gọi vào localhost, worker vẫn đối soát API GET theo orderCode. Không tắt web khi còn đơn chưa đối soát. Chỉ thanh toán giá trị nhỏ nếu bạn chủ động chấp thuận, đối chiếu giao dịch ngân hàng, mã đơn và SOLD; khi thử xong đặt BENLY_PILOT_ENABLED=false và BENLY_LOCAL_PILOT_ENABLED=false, giữ CHECKOUT/SHIPPING_CREATE false. Tiền hoàn phải hoàn thật trước khi ghi nhận admin.

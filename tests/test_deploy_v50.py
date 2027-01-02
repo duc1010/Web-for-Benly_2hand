@@ -1,7 +1,7 @@
 import os
 import unittest
 from unittest.mock import patch
-from backend.commerce import checkout_access, quote_access, pilot_mode, shipment_create_enabled, shipment_tick
+from backend.commerce import checkout_access, quote_access, local_payment_pilot, pilot_mode, shipment_create_enabled, shipment_tick
 from backend.deploy_check import admin_cidrs, ghn_shop_check
 
 class DeployTests(unittest.TestCase):
@@ -66,3 +66,34 @@ class DeployTests(unittest.TestCase):
         with patch.dict(os.environ,{**flags,"BENLY_PRODUCTION":"true"}):
             self.assertFalse(quote_access(user))
             self.assertFalse(checkout_access(user))
+
+    def test_local_payment_pilot_owner_only(self):
+        flags={"BENLY_PRODUCTION":"false","BENLY_CHECKOUT_ENABLED":"false",
+            "BENLY_PILOT_ENABLED":"true","BENLY_PILOT_EMAILS":"owner@example.com",
+            "BENLY_LOCAL_PILOT_ENABLED":"true","BENLY_PUBLIC_URL":"http://localhost:8001",
+            "BENLY_SHIPPING_CREATE_ENABLED":"false","BENLY_REQUIRE_VERIFIED_EMAIL":"false"}
+        owner={"email":"owner@example.com","email_verified_at":None}
+        other={"email":"other@example.com","email_verified_at":None}
+        with patch.dict(os.environ,flags):
+            self.assertTrue(local_payment_pilot())
+            self.assertTrue(checkout_access(owner))
+            self.assertFalse(checkout_access(other))
+            self.assertTrue(pilot_mode())
+            self.assertFalse(shipment_create_enabled())
+
+    def test_local_payment_pilot_fails_closed(self):
+        flags={"BENLY_PRODUCTION":"false","BENLY_CHECKOUT_ENABLED":"false",
+            "BENLY_PILOT_ENABLED":"true","BENLY_PILOT_EMAILS":"owner@example.com",
+            "BENLY_LOCAL_PILOT_ENABLED":"true","BENLY_PUBLIC_URL":"http://localhost:8001",
+            "BENLY_SHIPPING_CREATE_ENABLED":"false","BENLY_REQUIRE_VERIFIED_EMAIL":"false"}
+        owner={"email":"owner@example.com","email_verified_at":None}
+        for override in ({"BENLY_PRODUCTION":"true"},{"BENLY_LOCAL_PILOT_ENABLED":"false"},
+                         {"BENLY_PUBLIC_URL":"https://example.com"},
+                         {"BENLY_PUBLIC_URL":"http://localhost.example.com"},
+                         {"BENLY_PUBLIC_URL":"http://user:pass@localhost:8001"},
+                         {"BENLY_PUBLIC_URL":"http://localhost:8001/path"},
+                         {"BENLY_SHIPPING_CREATE_ENABLED":"true"},
+                         {"BENLY_REQUIRE_VERIFIED_EMAIL":"true"},{"BENLY_PILOT_ENABLED":"false"}):
+            with patch.dict(os.environ,{**flags,**override}):
+                self.assertFalse(local_payment_pilot(),override)
+                self.assertFalse(checkout_access(owner),override)
