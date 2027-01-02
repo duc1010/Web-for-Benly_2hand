@@ -42,7 +42,7 @@ function renderAccount(){
  $('addressSummary').hidden=editing;
  $('addressEditor').hidden=!editing;
  if(!p){
-   $('customerOrders').replaceChildren();$('profileName').textContent='';$('walletBalance').textContent='';
+   $('customerOrders').replaceChildren();orderRenderKey='';$('profileName').textContent='';$('walletBalance').textContent='';
    $('order_customer').value='';$('order_contact').value='';$('order_address').value='';return
  }
  $('verificationState').textContent=p.email_verified?'Email đã xác thực':p.email_required?'Cần xác thực email để thanh toán':'Email chưa xác thực';
@@ -154,28 +154,86 @@ $('addressForm').onsubmit=e=>{
 refreshProfile().catch(()=>{});
 const paymentLabels={unpaid:'Chưa thanh toán',paid:'Đã thanh toán',expired:'Hết hạn thanh toán',review:'Đang đối soát — liên hệ BENLY nếu đã chuyển tiền',refunded:'Đã hoàn tiền'};
 const shippingLabels={created:'Đã tạo vận đơn',ready_to_pick:'Chờ lấy hàng',picking:'Đang lấy hàng',picked:'Đã lấy hàng',storing:'Đang ở kho',transporting:'Đang vận chuyển',sorting:'Đang phân loại',delivering:'Đang giao',delivered:'Đã giao',delivery_fail:'Giao chưa thành công',waiting_to_return:'Chờ hoàn',return:'Đang hoàn',returned:'Đã hoàn hàng',cancel:'Vận đơn đã hủy',lost:'Cần hỗ trợ — thất lạc',damage:'Cần hỗ trợ — hư hỏng',retry_required:'Đang xử lý vận đơn'};
-let highlightedOrder=new URLSearchParams(location.search).get('payment'),ordersBusy=false;
+let highlightedOrder=new URLSearchParams(location.search).get('payment'),ordersBusy=false,orderRenderKey='';
 function ownCountdown(deadline){const n=remainingSeconds(deadline);return n?'Còn '+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' để thanh toán':'Đang kiểm tra kết quả thanh toán'}
-function orderNode(o){
- const card=document.createElement('details');card.className='customer-order';card.open=o.id===highlightedOrder||o.status==='pending';
- const title=document.createElement('summary');title.textContent=(o.payment_status==='paid'?'Đã thanh toán':paymentLabels[o.payment_status]||o.payment_status)+' · '+money(o.amount||0);card.append(title);
- const add=text=>{const p=document.createElement('p');p.textContent=text;card.append(p);return p};
- add('Mã đơn: '+o.id);add(new Date(o.created_at).toLocaleString('vi-VN'));
- for(const i of o.items||[])add(i.name+' · '+money(i.price));add('Phí vận chuyển: '+money(o.shipping_fee||0));
- if(o.address_snapshot){const a=o.address_snapshot;add([a.recipient,a.phone,a.street,a.ward_name,a.province_name].filter(Boolean).join(' · '))}
- if(o.tracking_code){add('Vận đơn GHN: '+o.tracking_code+' · '+(shippingLabels[o.shipment_status]||o.shipment_status||'Đã tạo'));const a=document.createElement('a');a.href='https://donhang.ghn.vn/?order_code='+encodeURIComponent(o.tracking_code);a.target='_blank';a.rel='noopener noreferrer';a.textContent='Theo dõi vận đơn';card.append(a)}
- else if(o.payment_status==='paid')add(o.packed_at?'Đã đóng gói · Chờ vận đơn':'Đang chuẩn bị đơn hàng');
- if(o.status==='pending'&&o.payment_method==='qr'){
-   if(o.reserve_until){const timer=add(ownCountdown(o.reserve_until));timer.dataset.ownReservation=o.reserve_until}
-   const actions=document.createElement('div');actions.className='order-actions';
-   if(o.payment_status==='unpaid'&&remainingSeconds(o.reserve_until)>0){const b=document.createElement('button');b.textContent='Tiếp tục thanh toán';b.onclick=async()=>{b.disabled=true;try{const d=await v4api('/orders/'+o.id+'/pay','POST');location.assign(d.checkout_url)}catch(e){accountMsg(e.message);b.disabled=false}};actions.append(b)}
-   const cancel=document.createElement('button');cancel.textContent='Hủy phiên thanh toán';cancel.onclick=async()=>{if(!confirm('Hủy phiên thanh toán? Hàng chỉ mở bán lại khi payOS xác nhận chưa nhận tiền.'))return;cancel.disabled=true;try{await v4api('/orders/'+o.id+'/cancel','POST');await loadCustomerOrders();await refreshStock()}catch(e){accountMsg(e.message)}finally{cancel.disabled=false}};actions.append(cancel);card.append(actions)
- }
- return card
+function orderElement(tag,cls='',text){
+ const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node
 }
-async function loadCustomerOrders(){if(ordersBusy||!customerProfile)return;ordersBusy=true;const email=customerProfile.email;try{const orders=await v4api('/orders');if(customerProfile?.email!==email)return;const openIds=new Set([...$('customerOrders').querySelectorAll('details[open]')].map(el=>el.dataset.orderId));$('customerOrders').replaceChildren(...orders.map(o=>{const node=orderNode(o);node.dataset.orderId=o.id;node.open ||= openIds.has(o.id);return node}));if(!orders.length)$('customerOrders').textContent='Bạn chưa có đơn hàng.'}finally{ordersBusy=false}}
+function orderDate(value){
+ const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';
+ return d.toLocaleDateString('vi-VN',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Ho_Chi_Minh'})+' · '+d.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Ho_Chi_Minh'})
+}
+function orderLine(label,value,cls=''){
+ const row=orderElement('div','receipt-line '+cls);row.append(orderElement('span','',label),orderElement('strong','',value));return row
+}
+function orderItem(i){
+ const row=orderElement('li','receipt-item'),thumb=orderElement('div','receipt-thumb');
+ // API supplies the actual local product image, including older sold/hidden items.
+ // Fall back to the already-loaded catalog for compatibility during rolling updates.
+ const p=inventory.find(p=>p.id===i.id);
+ const src=localImage(i.image)||localImage(p?.image)||(p?.images||[]).map(localImage).find(Boolean);
+ if(src){const img=orderElement('img');img.src=src;img.alt=i.name||'Sản phẩm BENLY';img.loading='lazy';img.addEventListener('error',()=>thumb.replaceChildren(orderElement('span','image-placeholder','Chưa có ảnh')));thumb.append(img)}
+ else thumb.append(orderElement('span','image-placeholder','Chưa có ảnh'));
+ const info=orderElement('div','receipt-item-info');info.append(orderElement('strong','',i.name||'Sản phẩm BENLY'),orderElement('span','',money(i.price)));
+ row.append(thumb,info);return row
+}
+function orderNode(o,showDetails=false){
+ const card=orderElement('article','customer-order');card.dataset.orderId=o.id;
+ const status=o.payment_status,items=o.items||[];
+ const header=orderElement('header','receipt-header');
+ const stateText=paymentLabels[status]||(o.status==='cancelled'?'Đã hủy':'Đang xử lý');
+ const badge=orderElement('span','receipt-badge',stateText);badge.dataset.status=status||'unknown';
+ header.append(badge,orderElement('time','receipt-date',orderDate(o.created_at)));card.append(header);
+ const list=orderElement('ul','receipt-items');for(const i of items.slice(0,2))list.append(orderItem(i));card.append(list);
+ if(items.length>2){
+   const more=orderElement('details','receipt-more');more.append(orderElement('summary','', 'Xem thêm '+(items.length-2)+' sản phẩm'));
+   const remaining=orderElement('ul','receipt-items');for(const i of items.slice(2))remaining.append(orderItem(i));more.append(remaining);card.append(more)
+ }
+ const totals=orderElement('div','receipt-totals');totals.append(orderLine('Phí vận chuyển',money(o.shipping_fee||0)),orderLine('Tổng thanh toán',o.amount==null?'Chưa xác định':money(o.amount),'receipt-total'));card.append(totals);
+ if(o.tracking_code){
+   const tracking=orderElement('div','receipt-shipping');
+   tracking.append(orderElement('strong','',shippingLabels[o.shipment_status]||'Đang cập nhật vận chuyển'),orderElement('p','','GHN · '+o.tracking_code));
+   const link=orderElement('a','','Theo dõi vận đơn');link.href='https://donhang.ghn.vn/?order_code='+encodeURIComponent(o.tracking_code);link.target='_blank';link.rel='noopener noreferrer';tracking.append(link);card.append(tracking)
+ }else if(status==='paid'){
+   card.append(orderElement('p','receipt-fulfilment',o.is_pilot?'Đơn thử nghiệm · Không tự gửi hàng':o.packed_at?'Đã đóng gói · Chờ vận đơn':'Đang chuẩn bị đơn hàng'))
+ }
+ if(o.status==='pending'&&o.payment_method==='qr'){
+   if(o.reserve_until){const timer=orderElement('p','receipt-fulfilment',ownCountdown(o.reserve_until));timer.dataset.ownReservation=o.reserve_until;card.append(timer)}
+   const actions=orderElement('div','order-actions');
+   if(status==='unpaid'&&remainingSeconds(o.reserve_until)>0){
+     const b=orderElement('button','primary','Tiếp tục thanh toán');b.type='button';b.dataset.payDeadline=o.reserve_until;
+     b.onclick=async()=>{b.disabled=true;try{const d=await v4api('/orders/'+o.id+'/pay','POST');location.assign(d.checkout_url)}catch(e){accountMsg(e.message);b.disabled=false}};actions.append(b)
+   }
+   const cancel=orderElement('button','','Hủy phiên thanh toán');cancel.type='button';
+   cancel.onclick=async()=>{if(!confirm('Hủy phiên thanh toán? Hàng chỉ mở bán lại khi payOS xác nhận chưa nhận tiền.'))return;cancel.disabled=true;try{await v4api('/orders/'+o.id+'/cancel','POST');await loadCustomerOrders();await refreshStock()}catch(e){accountMsg(e.message)}finally{cancel.disabled=false}};actions.append(cancel);card.append(actions)
+ }
+ const details=orderElement('details','receipt-details');details.dataset.orderId=o.id;details.open=showDetails;
+ details.append(orderElement('summary','','Chi tiết đơn hàng'));
+ const body=orderElement('div','receipt-detail-body');
+ body.append(orderElement('strong','','Mã đơn hàng'),orderElement('p','receipt-id',o.id));
+ if(o.address_snapshot){const a=o.address_snapshot;body.append(orderElement('strong','','Địa chỉ nhận hàng'),orderElement('p','',[a.recipient,a.phone].filter(Boolean).join(' · ')),orderElement('p','',[a.street,a.ward_name,a.province_name].filter(Boolean).join(', ')))}
+ details.append(body);card.append(details);return card
+}
+async function loadCustomerOrders(){
+ if(ordersBusy||!customerProfile)return;ordersBusy=true;const email=customerProfile.email;
+ try{
+   const orders=await v4api('/orders');if(customerProfile?.email!==email)return;
+   // Avoid replacing the cards on every six-second poll, losing focus or disclosure state.
+   const key=JSON.stringify([email,orders]);if(key===orderRenderKey)return;
+   const openIds=new Set([...$('customerOrders').querySelectorAll('.receipt-details[open]')].map(el=>el.dataset.orderId));
+   const openMoreIds=new Set([...$('customerOrders').querySelectorAll('.receipt-more[open]')].map(el=>el.closest('.customer-order').dataset.orderId));
+   let target=null;
+   $('customerOrders').replaceChildren(...orders.map(o=>{
+     const node=orderNode(o,openIds.has(o.id));const more=node.querySelector('.receipt-more');if(more&&openMoreIds.has(o.id))more.open=true;
+     if(o.id===highlightedOrder)target=node;return node
+   }));
+   if(!orders.length)$('customerOrders').textContent='Bạn chưa có đơn hàng.';
+   orderRenderKey=key;
+   if(target&&$('account').open){highlightedOrder=null;target.scrollIntoView({block:'nearest'})}
+ }finally{ordersBusy=false}
+}
 async function loadCommerce(){paymentOptions=null;if(!customerProfile)return;try{const opts=await v4api('/payment-options');paymentOptions=opts;$('paymentMethod').options[0].disabled=!opts.qr;$('paymentMethod').options[1].disabled=!opts.wallet;$('paymentMethod').options[1].hidden=!opts.wallet;if(!opts.wallet)$('paymentMethod').value='qr';$('walletBalance').hidden=!opts.wallet;$('walletBalance').textContent='Số dư: '+money(opts.balance);$('topupForm').hidden=!opts.wallet;await loadCustomerOrders()}catch(e){accountMsg(e.message)}}
-setInterval(()=>{document.querySelectorAll('[data-own-reservation]').forEach(el=>el.textContent=ownCountdown(el.dataset.ownReservation))},1000);
+setInterval(()=>{document.querySelectorAll('[data-own-reservation]').forEach(el=>el.textContent=ownCountdown(el.dataset.ownReservation));document.querySelectorAll('[data-pay-deadline]').forEach(el=>{if(!remainingSeconds(el.dataset.payDeadline))el.hidden=true})},1000);
 setInterval(()=>{if($('account').open&&customerProfile)loadCustomerOrders().catch(()=>{})},6000);
 $('accountBtn').onclick=()=>openAccount();$('cartBtn').addEventListener('click',()=>{
  const seq=++quoteSequence;cartProfileLoading=true;

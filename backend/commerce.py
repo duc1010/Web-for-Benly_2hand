@@ -1,11 +1,14 @@
 import os, re, secrets, hashlib, hmac
 from uuid import uuid4
+from pathlib import Path
 from urllib.parse import urlsplit
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, Depends
 from pydantic import BaseModel, Field
 from backend.db import connect
 from backend.mailer import order_mail,mail_ready
+from backend.catalog_review import local_images
+from backend.parser import sold_heading_name
 
 router=APIRouter(prefix="/api/v4")
 COOKIE="benly_session"
@@ -321,9 +324,20 @@ def checkout(data:Checkout,request:Request,user=Depends(account)):
     return {"id":oid,"amount":amount,"shipping_fee":fee,"reserve_until":order["reserve_until"],"checkout_url":payment_link(intent) if intent else None}
 @router.get("/orders")
 def customer_orders(user=Depends(account)):
-    with connect() as c: return c.execute("""SELECT o.id,o.status,o.payment_method,o.payment_status,o.amount,o.shipping_fee,o.created_at,o.reserve_until,o.tracking_code,o.shipment_status,o.shipment_expected_at,o.packed_at,
-        o.address_snapshot,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',p.name,'id',i.product_id,'price',i.price) ORDER BY p.name) FROM order_items i JOIN products p ON p.id=i.product_id WHERE i.order_id=o.id),'[]'::jsonb) AS items
-        FROM orders o WHERE o.customer_id=%s ORDER BY o.created_at DESC LIMIT 100""",(user["id"],)).fetchall()
+    with connect() as c:
+        orders=c.execute("""SELECT o.id,o.status,o.payment_method,o.payment_status,o.amount,o.shipping_fee,o.created_at,o.reserve_until,o.tracking_code,o.shipment_status,o.shipment_expected_at,o.packed_at,o.is_pilot,
+            o.address_snapshot,COALESCE((SELECT jsonb_agg(jsonb_build_object('name',p.name,'id',i.product_id,'price',i.price,'media',p.media) ORDER BY p.name,i.product_id) FROM order_items i JOIN products p ON p.id=i.product_id WHERE i.order_id=o.id),'[]'::jsonb) AS items
+            FROM orders o WHERE o.customer_id=%s ORDER BY o.created_at DESC LIMIT 100""",(user["id"],)).fetchall()
+    # Resolve existing local garment images even if the item is sold/hidden.
+    # Do not expose raw Instagram media metadata or assume a historical photo exists.
+    media_root=Path(os.getenv("MEDIA_ROOT","/data/media"))
+    for order in orders:
+        for item in order["items"]:
+            images=local_images(item,media_root)
+            item.pop("media",None)
+            item["image"]=images[0] if images else ""
+            item["name"]=sold_heading_name(item["name"]) or "Sản phẩm BENLY"
+    return orders
 class Topup(BaseModel):
     amount:int=Field(ge=10000,le=2000000)
 @router.post("/topup",dependencies=[Depends(same_origin)])

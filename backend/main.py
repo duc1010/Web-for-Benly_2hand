@@ -146,7 +146,7 @@ def public_product(p):
     # Keep raw captions private; they may contain customer contact details.
     caption=""
     return {"id":p["id"],"name":name,"category":p["category"],"price":p["price"],
-            "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],"reserve_until":p.get("reserve_until"),
+            "size":p["size"],"source_type":p["source_type"],"sold":p["status"]=="sold","status":p["status"],"reserve_until":p.get("reserve_until"),"sold_at":p.get("sold_at"),
             "image":images[0] if images else "", "images":images,
             "measurements":catalog_measurements(p),"condition":p["condition"],"material":p["material"],
             "caption":caption,**catalog_facts(p),"note":"Số đo được giữ theo cách ghi của shop."}
@@ -154,7 +154,13 @@ def public_product(p):
 @app.get("/api/products")
 def products():
     with connect() as c:
-        rows=c.execute("SELECT p.*, CASE WHEN p.status='reserved' THEN (SELECT max(o.reserve_until) FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.product_id=p.id AND o.status='pending') END AS reserve_until FROM products p WHERE p.status IN ('available','sold','reserved') ORDER BY p.posted_at DESC NULLS LAST,p.id").fetchall()
+        rows=c.execute("""SELECT p.*, CASE WHEN p.status='reserved' THEN (SELECT max(o.reserve_until) FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.product_id=p.id AND o.status='pending') END AS reserve_until,
+            CASE WHEN p.status='sold' THEN sales.sold_at END AS sold_at
+            FROM products p
+            LEFT JOIN (SELECT i.product_id,max(COALESCE(pi.paid_at,o.created_at)) AS sold_at
+                FROM orders o JOIN order_items i ON i.order_id=o.id LEFT JOIN payment_intents pi ON pi.order_id=o.id
+                WHERE o.status='confirmed' AND o.payment_status='paid' GROUP BY i.product_id) sales ON sales.product_id=p.id
+            WHERE p.status IN ('available','sold','reserved') ORDER BY p.posted_at DESC NULLS LAST,p.id""").fetchall()
     return [item for p in rows if (item:=public_product(p))["images"]]
 
 @app.get("/api/stock")

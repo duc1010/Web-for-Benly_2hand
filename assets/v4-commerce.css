@@ -261,3 +261,41 @@ body.benly-v38{--header-height:62px;--topline-height:23px;--heading-font:Cambria
  .benly-v38 #account .dialogHead{margin-bottom:14px}
  .benly-v38 #account .address-form-actions{grid-template-columns:1fr}
 }
+
+/* V5.0.2 — compact order cards, real garment thumbnails and optional receipt details. */
+.benly-v38 .customer-order{padding:14px;margin:12px 0;border:1px solid #e0d5c2;border-radius:13px;background:#fffdf8;display:grid;gap:12px}
+.benly-v38 .receipt-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.benly-v38 .receipt-badge{display:inline-block;padding:4px 9px;border-radius:7px;font-size:12px;font-weight:650;line-height:1.45;background:#f0e9dc;color:#68532d}
+.benly-v38 .receipt-badge[data-status="paid"]{background:#e6eee6;color:#26513b}
+.benly-v38 .receipt-badge[data-status="expired"],.benly-v38 .receipt-badge[data-status="refunded"]{background:#ece9e2;color:#645d50}
+.benly-v38 .receipt-date{color:#657078;font-size:12px;line-height:1.8}
+.benly-v38 .receipt-items{list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.benly-v38 .receipt-item{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px;align-items:center;min-width:0}
+.benly-v38 .receipt-thumb{width:72px;height:82px;border-radius:8px;background:#eee8de;overflow:hidden;display:grid;place-items:center}
+.benly-v38 .receipt-thumb img{width:100%;height:100%;object-fit:contain;display:block}
+.benly-v38 .receipt-thumb .image-placeholder{font-size:10px;text-align:center;padding:4px}
+.benly-v38 .receipt-item-info{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.benly-v38 .receipt-item-info strong{font-size:14px;line-height:1.35}
+.benly-v38 .receipt-item-info span{font-size:14px;color:#52616a}
+.benly-v38 .receipt-totals{border-top:1px solid #e9e0d3;padding-top:10px;display:grid;gap:7px}
+.benly-v38 .receipt-line{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px;color:#59676e}
+.benly-v38 .receipt-line strong{color:#233b49;white-space:nowrap}
+.benly-v38 .receipt-total{color:#233b49;font-weight:650;font-size:15px}
+.benly-v38 .receipt-total strong{font-size:17px}
+.benly-v38 .receipt-fulfilment,.benly-v38 .receipt-shipping{font-size:13px;line-height:1.45;padding:8px 10px;border-radius:8px;background:#f2eee5;color:#51636d;margin:0}
+.benly-v38 .receipt-shipping p{font-size:12px;margin:4px 0}
+.benly-v38 .receipt-shipping a{display:inline-block;font-weight:600;margin-top:3px;color:#284b5e}
+.benly-v38 .receipt-details{border-top:1px solid #e9e0d3;padding-top:9px}
+.benly-v38 .receipt-details summary,.benly-v38 .receipt-more summary{font-size:13px;color:#38576a;font-weight:600;cursor:pointer;min-height:32px;line-height:32px}
+.benly-v38 .receipt-detail-body{font-size:12px;color:#52616a;padding:5px 0 0;display:grid;gap:5px;overflow-wrap:anywhere}
+.benly-v38 .receipt-detail-body p{font-size:12px;margin:0}
+.benly-v38 .receipt-detail-body strong{color:#253e4c;margin-top:5px}
+.benly-v38 .receipt-id{user-select:all}
+.benly-v38 .receipt-more .receipt-items{margin-top:6px}
+@media(max-width:480px){
+ .benly-v38 .customer-order{padding:11px;gap:10px}
+ .benly-v38 .receipt-item{grid-template-columns:64px minmax(0,1fr);gap:10px}
+ .benly-v38 .receipt-thumb{width:64px;height:74px}
+ .benly-v38 .receipt-header{gap:4px}
+ .benly-v38 .receipt-date{font-size:11px}
+}

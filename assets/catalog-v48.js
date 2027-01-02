@@ -18,6 +18,16 @@ function featuredProducts(items,count=18){
   return ranked.filter(p=>chosen.has(p.id));
 }
 function catalogRoute(hash){if(hash==='sold'||hash==='available')return 'shop';return ['home','shop','fitting','about','policy','contact'].includes(hash)?hash:'home'}
-const api={featuredProducts,premiumCount:items=>premium(items).length,catalogRoute};
+// Website purchases have an actual payment timestamp. Instagram archive entries
+// without one retain the original server order, rather than inventing a sale date.
+function sortCatalog(items,sort,stock){
+ const rows=[...items],soldTime=p=>{const t=Date.parse(p.sold_at||'');return Number.isFinite(t)?t:0};
+ const rank=p=>live(p)?0:p.status==='reserved'?1:2;
+ if(sort==='asc'||sort==='desc')return rows.sort((a,b)=>sort==='asc'?(a.price??Infinity)-(b.price??Infinity):(b.price??-Infinity)-(a.price??-Infinity));
+ if(stock==='sold')return rows.sort((a,b)=>soldTime(b)-soldTime(a));
+ if(!sort&&stock==='all')return rows.sort((a,b)=>rank(a)-rank(b)||(archived(a)&&archived(b)?soldTime(b)-soldTime(a):0));
+ return rows;
+}
+const api={featuredProducts,premiumCount:items=>premium(items).length,catalogRoute,sortCatalog};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.BenlyCatalog=api;
 })(typeof window!=='undefined'?window:globalThis);

@@ -1,5 +1,8 @@
 """Real Postgres locking tests using ONLY benly_test; fake payOS, no money/API calls."""
-import os, unittest, threading
+import os, unittest, threading, tempfile
+from pathlib import Path
+from PIL import Image
+from psycopg.types.json import Jsonb
 from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -75,6 +78,34 @@ class PaymentIntegration(unittest.TestCase):
         co.payos_webhook(body);co.payos_webhook(body)
         self.assertEqual(self.status(),"sold");self.assertEqual(self.intent(order["id"])["status"],"paid")
         with connect() as c:self.assertEqual(c.execute("SELECT count(*) AS n FROM payment_events WHERE payment_code=%s",(code,)).fetchone()["n"],1)
+    def test_paid_item_archive_timestamp_and_customer_image(self):
+        # Isolated DB + temporary media only: old receipts can resolve the exact garment
+        # photo by product ID regardless of current archive status.
+        from backend import main
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            Image.new("RGB",(12,12),"gray").save(root/"garment.jpg")
+            with connect() as c:
+                c.execute("UPDATE products SET media=%s WHERE id=%s",(Jsonb([{"type":"image","url":"/media/garment.jpg"},{"type":"image","url":"https://example.invalid/private"}]),self.product))
+            with patch.dict(os.environ,{"MEDIA_ROOT":tmp}),patch.object(main,"MEDIA",root):
+                order=self.create(self.users[0])
+                intent=self.intent(order["id"])
+                self.state[intent["code"]].update(status="PAID",amountPaid=370000,amountRemaining=0)
+                co.reconcile_payment(intent["code"])
+                product=next(p for p in main.products() if p["id"]==self.product)
+                self.assertTrue(product["sold"])
+                self.assertEqual(product["sold_at"],self.intent(order["id"])["paid_at"])
+                self.assertFalse(any(p["id"]==self.product for p in main.stock_snapshot()["items"]))
+                receipt=co.customer_orders(self.users[0])[0]
+                self.assertEqual(receipt["id"],order["id"])
+                self.assertEqual(receipt["items"][0]["image"],"/media/garment.jpg")
+                self.assertEqual(receipt["items"][0]["price"],350000)
+                self.assertNotIn("media",receipt["items"][0])
+                self.assertEqual(co.customer_orders(self.users[1]),[])
+                # Not in the current public catalog, but receipt still works.
+                with connect() as c:c.execute("UPDATE products SET status='hidden' WHERE id=%s",(self.product,))
+                self.assertEqual(co.customer_orders(self.users[0])[0]["items"][0]["image"],"/media/garment.jpg")
+                self.assertFalse(any(p["id"]==self.product for p in main.products()))
     def test_outage_does_not_release_stock(self):
         order=self.create(self.users[0]);i=self.intent(order["id"]);self.expire(order["id"])
         with patch.object(co,"payos_request",side_effect=HTTPException(503,"offline")):co.reconcile_payment(i["code"])
