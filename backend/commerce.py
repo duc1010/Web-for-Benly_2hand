@@ -75,9 +75,9 @@ def ghn_master(path,params=None):
     return cached_ghn_master(path,tuple(sorted((params or {}).items())),int(time.time()//300))
 def fetch_ghn_master(path,params=None):
     token=os.getenv("GHN_TOKEN","")
-    if not token: raise HTTPException(503,"Chưa cấu hình dữ liệu địa chỉ GHN")
+    if not token or ghn_base() not in (GHN_LIVE,GHN_TEST): raise HTTPException(503,"Chưa cấu hình dữ liệu địa chỉ GHN")
     try:
-        r=httpx.get(os.getenv("GHN_BASE","https://online-gateway.ghn.vn/shiip/public-api")+path,headers={"Token":token,"ShopId":os.getenv("GHN_SHOP_ID","")},params=params,timeout=12)
+        r=httpx.get(ghn_base()+path,headers={"Token":token,"ShopId":os.getenv("GHN_SHOP_ID","")},params=params,timeout=12)
         r.raise_for_status(); data=r.json()["data"]
         if not isinstance(data,list): raise ValueError()
         return data
@@ -146,6 +146,18 @@ def config_on(key): return os.getenv(key,"false").lower()=="true"
 def accepting_orders():
     # Keep webhook/reconciliation active while blocking new charges.
     return (os.getenv("BENLY_CHECKOUT_ENABLED") or ("false" if config_on("BENLY_PRODUCTION") else "true")).lower()=="true"
+def pilot_emails():
+    return {v.strip().lower() for v in os.getenv("BENLY_PILOT_EMAILS","").split(",") if v.strip()}
+def pilot_mode():
+    return not accepting_orders() and config_on("BENLY_PILOT_ENABLED")
+def checkout_access(user):
+    return accepting_orders() or (pilot_mode() and bool(user.get("email_verified_at")) and user.get("email","").lower() in pilot_emails())
+def shipment_create_enabled():
+    return (os.getenv("BENLY_SHIPPING_CREATE_ENABLED") or ("false" if config_on("BENLY_PRODUCTION") else "true")).lower()=="true"
+GHN_LIVE="https://online-gateway.ghn.vn/shiip/public-api"
+GHN_TEST="https://dev-online-gateway.ghn.vn/shiip/public-api"
+def ghn_base():
+    return os.getenv("GHN_BASE",GHN_LIVE).rstrip("/")
 def payos_ready():
     return all(os.getenv(k) for k in ("PAYOS_CLIENT_ID","PAYOS_API_KEY","PAYOS_CHECKSUM_KEY","BENLY_PUBLIC_URL"))
 def signature(data):
@@ -237,16 +249,16 @@ class Checkout(BaseModel):
     expected_amount:int=Field(gt=0)
 @router.get("/payment-options")
 def payment_options(user=Depends(account)):
-    with connect() as c: return {"qr":accepting_orders() and payos_ready(),"wallet":accepting_orders() and config_on("BENLY_TOPUP_ENABLED") and payos_ready(),"balance":balance(c,user["id"])}
+    with connect() as c: return {"qr":checkout_access(user) and payos_ready(),"wallet":accepting_orders() and config_on("BENLY_TOPUP_ENABLED") and payos_ready(),"balance":balance(c,user["id"]),"pilot":pilot_mode() and checkout_access(user)}
 @router.post("/checkout",dependencies=[Depends(same_origin)])
 def checkout(data:Checkout,request:Request,user=Depends(account)):
-    if not accepting_orders():raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
+    if not checkout_access(user):raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
     auth_limit(request,"checkout",30)
     if config_on("BENLY_REQUIRE_VERIFIED_EMAIL") and not user["email_verified_at"]: raise HTTPException(403,"Xác thực email trước khi thanh toán")
     ids=sorted(set(data.product_ids))
     if len(ids)!=len(data.product_ids): raise HTTPException(422,"Sản phẩm trùng")
     if data.method=="qr" and not payos_ready(): raise HTTPException(503,"QR chưa cấu hình")
-    if data.method=="wallet" and not config_on("BENLY_TOPUP_ENABLED"): raise HTTPException(403,"Ví chưa kích hoạt")
+    if data.method=="wallet" and (not accepting_orders() or not config_on("BENLY_TOPUP_ENABLED")): raise HTTPException(403,"Ví chưa kích hoạt")
     # Quote before obtaining product locks to avoid holding stock during GHN I/O.
     with connect() as c:
         address=c.execute("SELECT * FROM customer_addresses WHERE customer_id=%s",(user["id"],)).fetchone()
@@ -280,7 +292,7 @@ def checkout(data:Checkout,request:Request,user=Depends(account)):
         if data.method=="wallet" and balance(c,user["id"])<amount: raise HTTPException(409,"Số dư không đủ")
         address_text=", ".join(address[k] for k in ("street","ward_name","province_name"))
         details={k:address[k] for k in ("recipient","phone","province_id","province_name","ward_code","ward_name","street")}
-        order=c.execute("INSERT INTO orders(id,customer,contact,address,customer_id,payment_method,shipping_fee,amount,address_snapshot,reserve_until) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='qr' THEN clock_timestamp()+%s*interval '1 second' ELSE NULL END) RETURNING reserve_until",(oid,address["recipient"],address["phone"],address_text,user["id"],data.method,fee,amount,Jsonb(details),data.method,RESERVE_SECONDS)).fetchone()
+        order=c.execute("INSERT INTO orders(id,customer,contact,address,customer_id,payment_method,shipping_fee,amount,address_snapshot,reserve_until,is_pilot) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,CASE WHEN %s='qr' THEN clock_timestamp()+%s*interval '1 second' ELSE NULL END,%s) RETURNING reserve_until",(oid,address["recipient"],address["phone"],address_text,user["id"],data.method,fee,amount,Jsonb(details),data.method,RESERVE_SECONDS,pilot_mode())).fetchone()
         for r in rows: c.execute("INSERT INTO order_items(order_id,product_id,price) VALUES(%s,%s,%s)",(oid,r["id"],r["price"]))
         c.execute("UPDATE products SET status='reserved',updated_at=now() WHERE id=ANY(%s)",(ids,))
         intent=None
@@ -415,13 +427,13 @@ def parcel_info(count):
         if any(v<=0 for v in values.values()): raise ValueError()
         values["weight"]*=count
         values["height"]*=count
-        if values["weight"]>20000 or any(values[k]>200 for k in ("length","width","height")): raise ValueError()
+        if values["weight"]>=20000 or any(values[k]>200 for k in ("length","width","height")): raise ValueError()
         return values
     except (KeyError,ValueError): raise HTTPException(503,"Chưa cấu hình kích thước kiện hàng phù hợp")
 def ghn_call(action,payload,method="POST"):
-    if not config_on("GHN_ENABLED") or not os.getenv("GHN_TOKEN") or not os.getenv("GHN_SHOP_ID"): raise HTTPException(503,"GHN chưa được cấu hình")
+    if not config_on("GHN_ENABLED") or not os.getenv("GHN_TOKEN") or not os.getenv("GHN_SHOP_ID") or ghn_base() not in (GHN_LIVE,GHN_TEST): raise HTTPException(503,"GHN chưa được cấu hình")
     try:
-        url=os.getenv("GHN_BASE","https://online-gateway.ghn.vn/shiip/public-api").rstrip("/") + ("/v2/a5/gen-token" if action=="print" else "/v2/shipping-order/"+action)
+        url=ghn_base() + ("/v2/a5/gen-token" if action=="print" else "/v2/shipping-order/"+action)
         headers={"Token":os.environ["GHN_TOKEN"],"ShopId":os.environ["GHN_SHOP_ID"]}
         r=httpx.request(method,url,headers=headers,json=payload if method=="POST" else None,params=payload if method=="GET" else None,timeout=15)
         r.raise_for_status(); result=r.json()
@@ -432,7 +444,7 @@ class Quote(BaseModel):
     product_ids:list[str]=Field(min_length=1,max_length=30)
 @router.post("/quote",dependencies=[Depends(same_origin)])
 def quote(data:Quote,request:Request,user=Depends(account)):
-    if not accepting_orders():raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
+    if not checkout_access(user):raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
     auth_limit(request,"quote",90)
     with connect() as c:
         a=c.execute("SELECT * FROM customer_addresses WHERE customer_id=%s",(user["id"],)).fetchone()
@@ -445,14 +457,14 @@ def quote(data:Quote,request:Request,user=Depends(account)):
 SHIP_TERMINAL={"delivered","cancel","returned","lost","damage"}
 def shipment_payload(row,count):
     a=row["address_snapshot"]
-    return {"to_name":a["recipient"],"to_phone":a["phone"].replace("+84","0",1),"to_address":a["street"],"to_ward_name":a["ward_name"],"to_province_name":a["province_name"],"is_new_to_address":True,"payment_type_id":1,"required_note":os.getenv("GHN_REQUIRED_NOTE","KHONGCHOXEMHANG"),"service_type_id":2,"client_order_code":str(row["id"]),"cod_amount":0,"content":"Quan ao secondhand",**parcel_info(count)}
+    return {"to_name":a["recipient"],"to_phone":a["phone"].replace("+84","0",1),"to_address":", ".join(a[k] for k in ("street","ward_name","province_name")),"to_ward_name":a["ward_name"],"to_province_name":a["province_name"],"is_new_to_address":True,"payment_type_id":1,"required_note":os.getenv("GHN_REQUIRED_NOTE","KHONGCHOXEMHANG"),"service_type_id":2,"client_order_code":str(row["id"]),"cod_amount":0,"content":"Quan ao secondhand",**parcel_info(count)}
 def shipment_tick():
     if not config_on("GHN_ENABLED"): return
     with connect() as c:
-        candidates=c.execute("""SELECT id FROM orders WHERE status='confirmed' AND customer_id IS NOT NULL AND address_snapshot IS NOT NULL AND payment_status='paid' AND payment_method IN ('qr','wallet') AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') ORDER BY created_at LIMIT 10""").fetchall()
+        candidates=c.execute("""SELECT id FROM orders WHERE status='confirmed' AND customer_id IS NOT NULL AND address_snapshot IS NOT NULL AND payment_status='paid' AND payment_method IN ('qr','wallet') AND NOT is_pilot AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') ORDER BY created_at LIMIT 10""").fetchall() if shipment_create_enabled() else []
     for candidate in candidates:
         with connect() as c:
-            row=c.execute("""SELECT * FROM orders WHERE id=%s AND status='confirmed' AND payment_status='paid' AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') FOR UPDATE SKIP LOCKED""",(candidate["id"],)).fetchone()
+            row=c.execute("""SELECT * FROM orders WHERE id=%s AND status='confirmed' AND payment_status='paid' AND NOT is_pilot AND tracking_code IS NULL AND (shipment_checked_at IS NULL OR shipment_checked_at<now()-interval '5 minutes') FOR UPDATE SKIP LOCKED""",(candidate["id"],)).fetchone()
             if not row: continue
             c.execute("UPDATE orders SET shipment_checked_at=now(),shipment_attempts=shipment_attempts+1 WHERE id=%s",(row["id"],))
             try:

@@ -48,3 +48,10 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: node tests/catalog_v48.test.cjs && node tests/storefront_v48.test.cjs
       - run: node --check assets/v4-account.js && node --check v3-store.js && node --check v3-admin.js
+
+      - name: Validate production compose (placeholder credentials only)
+        run: |
+          BENLY_DOMAIN=benly.example.test BENLY_ADMIN_CIDRS=203.0.113.10/32 docker compose -f compose.yaml -f compose.production.yaml config --quiet
+      - name: Validate Caddy configuration (no network listener)
+        run: |
+          docker run --rm -e BENLY_DOMAIN=benly.example.test -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile

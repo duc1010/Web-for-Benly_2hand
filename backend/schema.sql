@@ -158,3 +158,6 @@ CREATE TABLE IF NOT EXISTS customer_address_book (
 INSERT INTO customer_address_book(id,customer_id,recipient,phone,province_id,province_name,ward_code,ward_name,street)
  SELECT gen_random_uuid(),customer_id,recipient,phone,province_id,province_name,ward_code,ward_name,street
  FROM customer_addresses ON CONFLICT(customer_id,recipient,phone,province_id,ward_code,street) DO NOTHING;
+
+-- V5.0: pilot orders never automatically dispatch a real shipment.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_pilot boolean NOT NULL DEFAULT false;

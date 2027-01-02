@@ -16,7 +16,7 @@ from fastapi.security import HTTPBasic,HTTPBasicCredentials
 from pydantic import BaseModel,Field
 from psycopg.types.json import Jsonb
 from backend.db import connect,init_db
-from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin, shipping_label, reconcile_payment, release_order, accepting_orders, payos_ready
+from backend.commerce import router as commerce_router, expire_reservations, shipment_tick, config_on, auth_limit, same_origin, shipping_label, reconcile_payment, release_order, accepting_orders, payos_ready, pilot_mode, pilot_emails, shipment_create_enabled, ghn_base, GHN_LIVE, parcel_info
 from backend.account_extra import router as account_router
 from backend.mailer import mail_tick,mail_ready
 from backend.ai import suggest,preserve_history
@@ -41,9 +41,16 @@ async def lifespan(app):
         if origin.scheme!="https" or not origin.hostname or origin.path not in ("","/") or origin.query or origin.fragment or origin.username or origin.password:
             raise RuntimeError("Production requires BENLY_PUBLIC_URL=https://your-domain")
         if not config_on("BENLY_SECURE_COOKIE"):raise RuntimeError("Production requires secure cookies")
-        if not admin_networks():raise RuntimeError("Production requires BENLY_ADMIN_CIDRS")
-        if accepting_orders() and (not payos_ready() or not config_on("GHN_ENABLED") or not os.getenv("GHN_TOKEN") or not os.getenv("GHN_SHOP_ID") or not mail_ready() or not config_on("BENLY_REQUIRE_VERIFIED_EMAIL")):
+        if not admin_networks() or any(n.prefixlen == 0 for n in admin_networks()):raise RuntimeError("Production requires restricted BENLY_ADMIN_CIDRS")
+        if (accepting_orders() or pilot_mode()) and (not payos_ready() or not config_on("GHN_ENABLED") or not os.getenv("GHN_TOKEN") or not os.getenv("GHN_SHOP_ID") or not mail_ready() or not config_on("BENLY_REQUIRE_VERIFIED_EMAIL")):
             raise RuntimeError("Production checkout requires payOS, GHN, SMTP and verified email")
+        if accepting_orders() or pilot_mode():
+            parcel_info(1)
+            if not os.getenv("GHN_SHOP_ID","").isdigit(): raise RuntimeError("GHN_SHOP_ID must be numeric")
+        if pilot_mode() and not pilot_emails(): raise RuntimeError("Pilot mode requires BENLY_PILOT_EMAILS")
+        if accepting_orders() and (ghn_base()!=GHN_LIVE or not shipment_create_enabled()):
+            raise RuntimeError("Public checkout requires production GHN and shipment creation")
+        if accepting_orders() and config_on("BENLY_PILOT_ENABLED"): raise RuntimeError("Disable pilot mode before opening checkout")
     init_db()
     recover_interrupted()
     stop=threading.Event()
@@ -63,7 +70,7 @@ async def lifespan(app):
 def admin_networks():
     return [ipaddress.ip_network(n.strip(),strict=False) for n in os.getenv("BENLY_ADMIN_CIDRS","").split(",") if n.strip()]
 production=config_on("BENLY_PRODUCTION")
-app=FastAPI(title="BENLY V4.9.6 commerce",lifespan=lifespan,docs_url=None if production else "/docs",redoc_url=None if production else "/redoc",openapi_url=None if production else "/openapi.json")
+app=FastAPI(title="BENLY V5.0 commerce",lifespan=lifespan,docs_url=None if production else "/docs",redoc_url=None if production else "/redoc",openapi_url=None if production else "/openapi.json")
 app.add_middleware(GZipMiddleware,minimum_size=1024)
 if production:
     public_host=urlsplit(os.getenv("BENLY_PUBLIC_URL","")).hostname or "invalid"
@@ -131,7 +138,7 @@ class CaptionIn(BaseModel):
 @app.get("/api/health")
 def health():
     with connect() as c:c.execute("SELECT 1").fetchone()
-    return {"status":"ok","database":"connected","source":"benly_2hand"}
+    return {"status":"ok","database":"connected","source":"benly_2hand","version":"5.0"}
 
 def public_product(p):
     images=local_images(p,MEDIA)
@@ -400,4 +407,4 @@ def readiness():
     with connect() as c:
         pending=c.execute("SELECT count(*) AS n FROM payment_intents WHERE status='review' OR payment_error IS NOT NULL AND status='pending'").fetchone()["n"]
         held=c.execute("SELECT count(*) AS n FROM orders WHERE status='pending' AND reserve_until<=now()").fetchone()["n"]
-    return {"version":"4.9.6","production":production,"checkout_enabled":accepting_orders(),"payos_configured":payos_ready(),"ghn_configured":bool(config_on("GHN_ENABLED") and os.getenv("GHN_TOKEN") and os.getenv("GHN_SHOP_ID")),"smtp_configured":mail_ready(),"secure_cookie":config_on("BENLY_SECURE_COOKIE"),"email_required":config_on("BENLY_REQUIRE_VERIFIED_EMAIL"),"instagram_configured":bool(os.getenv("IG_ACCESS_TOKEN")),"try_on_enabled":config_on("BENLY_VTO_ENABLED"),"overdue_reservations":held,"payments_attention":pending}
+    return {"version":"5.0","production":production,"checkout_enabled":accepting_orders(),"pilot_enabled":pilot_mode(),"shipment_create_enabled":shipment_create_enabled(),"payos_configured":payos_ready(),"ghn_configured":bool(config_on("GHN_ENABLED") and os.getenv("GHN_TOKEN") and os.getenv("GHN_SHOP_ID")),"smtp_configured":mail_ready(),"secure_cookie":config_on("BENLY_SECURE_COOKIE"),"email_required":config_on("BENLY_REQUIRE_VERIFIED_EMAIL"),"instagram_configured":bool(os.getenv("IG_ACCESS_TOKEN")),"try_on_enabled":config_on("BENLY_VTO_ENABLED"),"overdue_reservations":held,"payments_attention":pending}

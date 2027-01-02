@@ -55,3 +55,6 @@ Nhánh develop/v4-commerce. Không chạy seed/reimport, không xóa volume. N�
 - Ollama/VTO tách khỏi luồng thanh toán. Có thể tắt AI trong production nếu không cần.
 
 Tài liệu provider: https://payos.vn/docs/api/ ; https://developer.ghn.vn/vi/docs/order/info-by-client-code ; https://developer.ghn.vn/en/docs/order/print .
+
+## V5.0
+Xem [README-V5.md](README-V5.md) cho overlay production, preflight và quy trình chuyển VPS. Không dùng Caddyfile.example host khi dùng overlay.

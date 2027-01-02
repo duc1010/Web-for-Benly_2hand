@@ -1,0 +1,49 @@
+# Explicit opt-in overlay. Local Docker commands still use compose.yaml alone.
+services:
+  web:
+    environment:
+      BENLY_PRODUCTION: "true"
+      BENLY_SECURE_COOKIE: "true"
+      BENLY_PUBLIC_URL: https://${BENLY_DOMAIN:?Set BENLY_DOMAIN in .env}
+      FORWARDED_ALLOW_IPS: ${BENLY_EDGE_PROXY_IP:-172.29.93.10}
+      BENLY_REQUIRE_ACCOUNT: "true"
+      BENLY_REQUIRE_VERIFIED_EMAIL: "true"
+      BENLY_CHECKOUT_ENABLED: ${BENLY_CHECKOUT_ENABLED:-false}
+      BENLY_PILOT_ENABLED: ${BENLY_PILOT_ENABLED:-false}
+      BENLY_SHIPPING_CREATE_ENABLED: ${BENLY_SHIPPING_CREATE_ENABLED:-false}
+      BENLY_TOPUP_ENABLED: "false"
+    networks:
+      default:
+      edge:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      BENLY_DOMAIN: ${BENLY_DOMAIN:?Set BENLY_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge:
+        ipv4_address: ${BENLY_EDGE_PROXY_IP:-172.29.93.10}
+    depends_on:
+      web:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${BENLY_EDGE_SUBNET:-172.29.93.0/24}
+volumes:
+  caddy_data:
+  caddy_config:

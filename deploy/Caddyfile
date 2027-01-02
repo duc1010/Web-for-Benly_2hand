@@ -1,0 +1,8 @@
+# Caddy obtains/renews TLS certificates when DNS and ports are ready.
+# Caddy does not trust forwarded client-IP headers from the public internet.
+{$BENLY_DOMAIN} {
+    request_body {
+        max_size 16MB
+    }
+    reverse_proxy web:8000
+}
