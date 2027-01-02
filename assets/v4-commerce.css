@@ -243,3 +243,21 @@ body.benly-v38{--header-height:62px;--topline-height:23px;--heading-font:Cambria
  #checkout{min-height:48px}
  #cartItems .cart-row{min-width:0;overflow-wrap:anywhere}
 }
+
+/* V5.0.1 — compact saved address and focused checkout address editor. */
+.benly-v38 #account .address-section{margin:18px 0 0}
+.benly-v38 #account #addressSummary{display:grid;gap:8px}
+.benly-v38 #account #savedAddressCard{background:#f3efe6;border:1px solid #e2d8c7;overflow-wrap:anywhere}
+.benly-v38 #account #editAddress{justify-self:start;min-height:40px;padding:8px 14px;font-size:13px}
+.benly-v38 #account #addressHeading{margin:0 0 12px}
+.benly-v38 #account .address-book{display:grid;gap:8px;padding:12px;margin-bottom:18px;border:1px solid #e2d8c7;border-radius:10px;background:#f3efe6}
+.benly-v38 #account .address-book button{min-height:42px;font-size:13px}
+.benly-v38 #account #addressForm{gap:12px}
+.benly-v38 #account .address-form-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.benly-v38 #account .address-form-actions button{margin:0;min-height:46px}
+.benly-v38 #account #addressCancel{padding:8px 14px}
+@media(max-width:480px){
+ .benly-v38 #account{padding:18px}
+ .benly-v38 #account .dialogHead{margin-bottom:14px}
+ .benly-v38 #account .address-form-actions{grid-template-columns:1fr}
+}
