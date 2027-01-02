@@ -421,11 +421,16 @@ def cancel_payment(oid:UUID,user=Depends(account)):
     return {"ok":True}
 # V4.4: GHN quote, create idempotent shipment and authenticated polling.
 def parcel_info(count):
-    # Operator-configured estimate, not measured size; verify before production.
+    # BENLY: first packed item 500 g, each additional item 300 g.
+    # Folded items stack in height (5 cm per item); use one shared estimate
+    # for both fee quotation and shipment creation.
     try:
-        values={k:int(os.environ["GHN_PARCEL_"+k.upper()]) for k in ("weight","length","width","height")}
-        if any(v<=0 for v in values.values()): raise ValueError()
-        values["weight"]*=count
+        if type(count) is not int or count<1: raise ValueError()
+        defaults={"weight":500,"length":30,"width":25,"height":5}
+        values={k:int(os.getenv("GHN_PARCEL_"+k.upper()) or default) for k,default in defaults.items()}
+        extra=int(os.getenv("GHN_PARCEL_EXTRA_WEIGHT") or "300")
+        if any(v<=0 for v in values.values()) or extra<=0: raise ValueError()
+        values["weight"]+=extra*(count-1)
         values["height"]*=count
         if values["weight"]>=20000 or any(values[k]>200 for k in ("length","width","height")): raise ValueError()
         return values
@@ -442,9 +447,12 @@ def ghn_call(action,payload,method="POST"):
     except (httpx.HTTPError,ValueError,KeyError): raise HTTPException(503,"GHN chưa trả kết quả")
 class Quote(BaseModel):
     product_ids:list[str]=Field(min_length=1,max_length=30)
+def quote_access(user):
+    # Explicit local-only quote preview; never opens checkout or creates an order.
+    return checkout_access(user) or (not config_on("BENLY_PRODUCTION") and config_on("BENLY_QUOTE_PREVIEW_ENABLED"))
 @router.post("/quote",dependencies=[Depends(same_origin)])
 def quote(data:Quote,request:Request,user=Depends(account)):
-    if not checkout_access(user):raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
+    if not quote_access(user):raise HTTPException(503,"BENLY đang chuẩn bị mở bán")
     auth_limit(request,"quote",90)
     with connect() as c:
         a=c.execute("SELECT * FROM customer_addresses WHERE customer_id=%s",(user["id"],)).fetchone()

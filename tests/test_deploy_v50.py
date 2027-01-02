@@ -1,7 +1,7 @@
 import os
 import unittest
 from unittest.mock import patch
-from backend.commerce import checkout_access, pilot_mode, shipment_create_enabled, shipment_tick
+from backend.commerce import checkout_access, quote_access, pilot_mode, shipment_create_enabled, shipment_tick
 from backend.deploy_check import admin_cidrs, ghn_shop_check
 
 class DeployTests(unittest.TestCase):
@@ -55,3 +55,14 @@ class DeployTests(unittest.TestCase):
             self.assertFalse(admin_cidrs())
         with patch.dict(os.environ, {"BENLY_ADMIN_CIDRS":"203.0.113.10/32"}):
             self.assertTrue(admin_cidrs())
+
+
+    def test_quote_preview_is_local_only_and_does_not_open_checkout(self):
+        flags={"BENLY_CHECKOUT_ENABLED":"false","BENLY_PILOT_ENABLED":"false","BENLY_QUOTE_PREVIEW_ENABLED":"true"}
+        user={"email":"test@example.com"}
+        with patch.dict(os.environ,{**flags,"BENLY_PRODUCTION":"false"}):
+            self.assertTrue(quote_access(user))
+            self.assertFalse(checkout_access(user))
+        with patch.dict(os.environ,{**flags,"BENLY_PRODUCTION":"true"}):
+            self.assertFalse(quote_access(user))
+            self.assertFalse(checkout_access(user))

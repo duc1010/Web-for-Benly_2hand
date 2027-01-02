@@ -92,3 +92,9 @@ docker compose -p benly_prod -f compose.yaml -f compose.production.yaml exec -T 
 Nếu sự cố: đặt BENLY_CHECKOUT_ENABLED=false và BENLY_PILOT_ENABLED=false, giữ webhook/đối soát hoạt động. Nếu vấn đề GHN, đặt BENLY_SHIPPING_CREATE_ENABLED=false; không hủy DB/đơn, không tự mở khóa khi chưa biết tiền. Sau khi sửa, đối soát và bật lại có chủ đích. Giám sát uptime, dung lượng, TLS, mail/Instagram, ghế giữ hàng quá hạn, backlog GHN và lỗi tiền. Sao lưu mã hóa DB/media ngoài VPS mỗi ngày, định kỳ thực hành restore trên DB riêng; không lưu bản backup trong web root hoặc Git.
 
 Tài liệu chính thức: https://payos.vn/docs/ ; https://developer.ghn.vn/vi/ ; https://caddyserver.com/docs/automatic-https ; https://docs.docker.com/engine/install/ubuntu/
+
+
+## Cấu hình kiện hàng BENLY (đã duyệt)
+- Một quần đóng gói: 500g, 30 × 25 × 5cm. Mỗi món tiếp theo cộng 300g và 5cm chiều cao, giữ dài/rộng. Ví dụ 2 món = 800g, 30 × 25 × 10cm; 3 món = 1.100g, 30 × 25 × 15cm. Đây là ước lượng tuyến tính, không nhân lũy thừa. Các loại đồ khác tạm dùng chung ước lượng, cần đo lại nếu kiện cồng kềnh.
+- GHN_PARCEL_WEIGHT=500, GHN_PARCEL_EXTRA_WEIGHT=300, GHN_PARCEL_LENGTH=30, GHN_PARCEL_WIDTH=25, GHN_PARCEL_HEIGHT=5. Báo giá và tạo vận đơn dùng cùng hàm parcel_info.
+- Để thử cước thật trên máy local đã cập nhật V5.0, đặt GHN_ENABLED=true, BENLY_QUOTE_PREVIEW_ENABLED=true, BENLY_CHECKOUT_ENABLED=false, BENLY_PILOT_ENABLED=false, BENLY_SHIPPING_CREATE_ENABLED=false. Recreate web bằng Compose và mở giỏ hàng đã đăng nhập/lưu địa chỉ. Chỉ báo giá, không tạo thanh toán, không tạo vận đơn. Cờ quote preview bị vô hiệu trong production.
